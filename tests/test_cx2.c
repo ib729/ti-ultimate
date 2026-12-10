@@ -58,6 +58,10 @@ typedef struct {
 } wire_msg;
 
 #define MSG_MAX 12
+
+/* The words mock.c puts on an injected read failure, so a check can tell "the
+ * tunnel passed them on" from "the tunnel wrote its own". */
+#define MOCK_FAIL_TEXT "mock: the wire failed on request"
 static wire_msg g_msg[MSG_MAX];
 static uint8_t g_raw[TIU_NN_HDR + TIU_NN_MAX_PAYLOAD];
 
@@ -457,12 +461,12 @@ static void test_stream_during_ack_wait(void) {
     tiu_mock_reset();
 }
 
-/* One Stream message holds at most 1472 bytes on the wire, header included. */
+/* One Stream message carries at most 1472 payload bytes, 1484 on the wire. */
 static void test_write_size_limit(void) {
     tiu_cx2 *c = live_dev();
     size_t base = tiu_mock_sent()->len;
-    size_t most = (size_t)TIU_NN_MAX_PAYLOAD - TIU_NN_HDR;
-    static uint8_t big[TIU_NN_MAX_PAYLOAD];
+    size_t most = (size_t)TIU_NN_MAX_PAYLOAD;
+    static uint8_t big[TIU_NN_MAX_PAYLOAD + 1];
     size_t n;
 
     memset(big, 0x5A, sizeof big);
@@ -477,8 +481,42 @@ static void test_write_size_limit(void) {
         CHECK(g_msg[0].plen == most, "the payload is the full size");
         CHECK(g_msg[0].plen == most && memcmp(g_msg[0].pl, big, most) == 0,
               "the full-size payload rides verbatim");
-        CHECK(g_msg[0].h.length == TIU_NN_MAX_PAYLOAD, "1472 bytes on the wire");
+        CHECK(g_msg[0].h.length == TIU_NN_HDR + TIU_NN_MAX_PAYLOAD,
+              "1484 bytes on the wire");
     }
+
+    tiu_cx2_close(c);
+    tiu_mock_reset();
+}
+
+/* A message whose payload was damaged on the wire still has an honest length
+   field, so the receive path can step over it instead of stalling in front of
+   it for the rest of the session. */
+static void test_resyncs_past_a_corrupt_message(void) {
+    tiu_cx2 *c = live_dev();
+    uint8_t buf[32];
+    size_t got = 0;
+    size_t len;
+
+    len = build_msg(0, TIU_NN_SVC_STREAM, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST,
+                    0, 0, 7, "BAD!", 4);
+    CHECK(len > 0, "the damaged message encodes");
+    g_raw[TIU_NN_HDR] ^= 0x01;      /* one flipped bit in the payload */
+    CHECK(tiu_mock_queue_response(g_raw, len) == TIU_OK, "queue the damaged message");
+
+    queue_raw(0, TIU_NN_SVC_STREAM, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST,
+              0, 0, 8, "GOOD", 4);
+
+    CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_OK, "the read survives the damage");
+    CHECK(got == 4 && memcmp(buf, "GOOD", 4) == 0,
+          "the message behind the damaged one is delivered");
+
+    /* The tunnel is still usable, not wedged: another message goes through. */
+    queue_raw(0, TIU_NN_SVC_STREAM, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST,
+              0, 0, 9, "MORE", 4);
+    got = 0;
+    CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_OK, "the tunnel still reads");
+    CHECK(got == 4 && memcmp(buf, "MORE", 4) == 0, "and delivers what came after it");
 
     tiu_cx2_close(c);
     tiu_mock_reset();
@@ -603,6 +641,46 @@ static void test_message_split_over_two_reads(void) {
     tiu_mock_reset();
 }
 
+/* ---- a broken wire is not a quiet one ------------------------------------ */
+
+/* The read contract: an idle wire reports TIU_OK and no bytes, a broken
+ * transport reports its own error code.  A tunnel that folded the second into
+ * the first would leave a caller polling for ever on a cable that is gone. */
+static void test_read_failure_is_not_idle(void) {
+    tiu_cx2 *c;
+    uint8_t buf[8];
+    size_t got = 99;
+
+    /* An armed failure does not survive a reset.  live_dev() resets the mock, so
+       the read it makes has to be idle rather than carry what was just armed. */
+    tiu_mock_fail_next_read(TIU_E_IO);
+    c = live_dev();
+    CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_OK,
+          "a reset disarms an injected failure");
+    CHECK(got == 0, "so the read is idle, not broken");
+
+    tiu_mock_fail_next_read(TIU_E_IO);
+    CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_E_IO,
+          "a failed read hands back the transport's code, not TIU_OK");
+    CHECK(got == 0, "and reports no bytes");
+    CHECK(strcmp(tiu_error_str(), MOCK_FAIL_TEXT) == 0,
+          "the transport's own error text survives the tunnel");
+
+    /* One shot: the same wire is idle on the next read, not broken for ever. */
+    got = 99;
+    CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_OK, "the next read is idle again");
+    CHECK(got == 0, "and still reports no bytes");
+
+    /* A write that is never acked reads the wire too, and has to say the same. */
+    tiu_mock_fail_next_read(TIU_E_IO);
+    CHECK(tiu_cx2_write(c, "x", 1) == TIU_E_IO,
+          "a write waiting for its ack reports the broken wire");
+    CHECK(strcmp(tiu_error_str(), MOCK_FAIL_TEXT) == 0, "and keeps the transport's text");
+
+    tiu_cx2_close(c);
+    tiu_mock_reset();
+}
+
 int main(void) {
     test_open_and_arguments();
     test_handshake();
@@ -616,10 +694,12 @@ int main(void) {
     test_stream_during_ack_wait();
     test_write_size_limit();
     test_read_is_idle_on_an_empty_wire();
+    test_read_failure_is_not_idle();
     test_ignored_messages();
     test_unknown_service();
     test_messages_packed_in_one_read();
     test_message_split_over_two_reads();
+    test_resyncs_past_a_corrupt_message();
 
     printf("%d checks, %d failures\n", g_checks, g_fails);
     return g_fails == 0 ? 0 : 1;

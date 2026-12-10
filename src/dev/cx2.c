@@ -46,9 +46,14 @@
  * reported, never silently dropped. */
 #define CX2_QUEUE_CAP 8192u
 
-/* One Stream message carries a payload of at most TIU_NN_MAX_PAYLOAD minus the
- * 12-byte header, i.e. 1460 bytes. */
-#define CX2_STREAM_MAX ((size_t)TIU_NN_MAX_PAYLOAD - (size_t)TIU_NN_HDR)
+/* Returned by the receive path when the transport had nothing to give.  It has
+ * to be a value no transport can return, because TIU_E_DEVICE is a real failure
+ * (an unplugged calculator) and must not be mistaken for a quiet wire. */
+#define CX2_IDLE (-1)
+
+/* A Stream message carries a payload of at most TIU_NN_MAX_PAYLOAD, so a whole
+ * Link frame always fits one message with room to spare. */
+#define CX2_STREAM_MAX ((size_t)TIU_NN_MAX_PAYLOAD)
 
 /* Largest message on the wire: a full header plus a full payload. */
 #define CX2_MSG_MAX ((size_t)TIU_NN_HDR + (size_t)TIU_NN_MAX_PAYLOAD)
@@ -295,7 +300,7 @@ static int dispatch(tiu_cx2 *c, const tiu_nn_hdr *h, const uint8_t *pl, size_t n
  * decode yet only means "read more".  Once the buffer is full and still does
  * not hold a message the leading byte cannot start one, so a byte is dropped
  * and the scan restarted; that keeps a stray byte from wedging the link for
- * good.  Returns TIU_E_DEVICE when the transport had nothing, and the queue is
+ * good.  Returns CX2_IDLE when the transport had nothing, and the queue is
  * only ever written to, so the caller cannot lose bytes.
  */
 static int pump(tiu_cx2 *c, cx2_evt *ev) {
@@ -321,6 +326,26 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
                 c->rx_len -= used;
                 return rc;
             }
+
+            /* Nothing decodes at the front, which is what a stray byte looks
+             * like.  Drop what the length field claims when that many bytes are
+             * already here; a destroyed length field falls back to dropping one
+             * byte; and a length beyond what has arrived means a message still
+             * on its way, so read more.  Without this a single bad byte stalls
+             * the link for the rest of the session. */
+            {
+                size_t want = tiu_rd16be(c->rx + 6);
+                if (want < (size_t)TIU_NN_HDR || want > sizeof c->rx) {
+                    memmove(c->rx, c->rx + 1, c->rx_len - 1);
+                    c->rx_len--;
+                    continue;
+                }
+                if (want <= c->rx_len) {
+                    memmove(c->rx, c->rx + want, c->rx_len - want);
+                    c->rx_len -= want;
+                    continue;
+                }
+            }
         }
 
         if (c->rx_len == sizeof c->rx) {
@@ -331,7 +356,7 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
 
         rc = c->ops->read(c->ctx, c->rx + c->rx_len, sizeof c->rx - c->rx_len, &got);
         if (rc != TIU_OK) return rc;    /* the transport says what actually broke */
-        if (got == 0) return TIU_E_DEVICE;  /* nothing on the wire yet: idle */
+        if (got == 0) return CX2_IDLE;      /* nothing arrived: a quiet wire */
         if (got > sizeof c->rx - c->rx_len) {
             tiu_error_set(TIU_E_IO, "cx2: transport returned more bytes than asked");
             return TIU_E_IO;
@@ -390,7 +415,7 @@ int tiu_cx2_ready(tiu_cx2 *c) {
             if (c->live) return TIU_OK;
             continue;
         }
-        if (rc != TIU_E_DEVICE) return rc; /* the wire itself failed */
+        if (rc != CX2_IDLE) return rc;      /* the wire itself failed */
     }
     tiu_error_set(TIU_E_DEVICE,
                   "cx2: the calculator did not ask for the time within %u reads; "
@@ -435,7 +460,7 @@ int tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n) {
         if (rc != TIU_OK) {
             /* An empty wire only means the ack may still come; anything else is
              * a broken transport or a full byte queue and is worth reporting. */
-            if (rc != TIU_E_DEVICE) return rc;
+            if (rc != CX2_IDLE) return rc;
             continue;
         }
         if (ev.kind == CX2_EV_ACK
@@ -477,7 +502,7 @@ int tiu_cx2_read(tiu_cx2 *c, void *buf, size_t cap, size_t *got) {
         cx2_evt ev;
         rc = pump(c, &ev);
         if (rc != TIU_OK) {
-            if (rc != TIU_E_DEVICE) return rc; /* not an idle wire */
+            if (rc != CX2_IDLE) return rc;      /* not an idle wire */
             break;  /* the caller polls; retrying here only multiplies the wait */
         }
         if (c->q.len > 0) {
