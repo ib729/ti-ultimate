@@ -1,36 +1,10 @@
 #include "cli.h"
 #include "common/err.h"
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define TIU_VERSION "0.1.0"
-
-tiu_globals tiu_g = { false, true, false, 0 };
-
-void tiu_progress(const char *fmt, ...) {
-    va_list ap;
-    if (tiu_g.verbose < 0) return;
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    va_end(ap);
-    fputc('\n', stderr);
-}
-
-bool tiu_want_help(int argc, char **argv) {
-    int i;
-    for (i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return true;
-    }
-    return false;
-}
-
-int tiu_usage_unknown(const tiu_cmd *c) {
-    fprintf(stderr, "tiu: unexpected argument or option\n");
-    fprintf(stderr, "usage: tiu %s %s %s\n", c->group, c->verb, c->args ? c->args : "");
-    return TIU_E_USAGE;
-}
 
 static int cmd_todo(int argc, char **argv) {
     (void)argc; (void)argv;
@@ -38,16 +12,37 @@ static int cmd_todo(int argc, char **argv) {
     return TIU_E_USAGE;
 }
 
+/* Implemented in the tns and dev translation units. */
+extern int tiu_cmd_tns_info(int, char **);
+extern int tiu_cmd_tns_list(int, char **);
+extern int tiu_cmd_tns_verify(int, char **);
+extern int tiu_cmd_tns_get(int, char **);
+extern int tiu_cmd_tns_extract(int, char **);
+extern int tiu_cmd_tns_create(int, char **);
+extern int tiu_cmd_tns_append(int, char **);
+extern int tiu_cmd_tns_delete(int, char **);
+extern int tiu_cmd_tns_repack(int, char **);
+extern int tiu_cmd_dev_list(int, char **);
+extern int tiu_cmd_dev_info(int, char **);
+extern int tiu_cmd_dev_ls(int, char **);
+extern int tiu_cmd_dev_get(int, char **);
+extern int tiu_cmd_dev_put(int, char **);
+extern int tiu_cmd_dev_rm(int, char **);
+extern int tiu_cmd_dev_mv(int, char **);
+extern int tiu_cmd_dev_mkdir(int, char **);
+extern int tiu_cmd_dev_df(int, char **);
+extern int tiu_cmd_dev_ping(int, char **);
+
 static const tiu_cmd k_cmds[] = {
-    { "tns", "list",    "FILE",              "list container entries",              cmd_todo },
-    { "tns", "info",    "FILE",              "show container metadata",             cmd_todo },
-    { "tns", "extract", "FILE [-C DIR]",     "extract entries to a directory",      cmd_todo },
-    { "tns", "create",  "DIR -o FILE",       "build a container from a directory",  cmd_todo },
-    { "tns", "append",  "FILE ENTRY...",     "append files to a container",         cmd_todo },
-    { "tns", "delete",  "FILE ENTRY...",     "remove entries from a container",     cmd_todo },
-    { "tns", "get",     "FILE ENTRY -o FILE","write one entry to stdout or a file", cmd_todo },
-    { "tns", "verify",  "FILE",              "check structure and checksums",       cmd_todo },
-    { "tns", "repack",  "FILE -o FILE",      "rewrite a container without change",  cmd_todo },
+    { "tns", "list",    "FILE",              "list container entries",              tiu_cmd_tns_list },
+    { "tns", "info",    "FILE",              "show container metadata",             tiu_cmd_tns_info },
+    { "tns", "extract", "FILE [-C DIR]",     "extract entries to a directory",      tiu_cmd_tns_extract },
+    { "tns", "create",  "DIR -o FILE",       "build a container from a directory",  tiu_cmd_tns_create },
+    { "tns", "append",  "FILE ENTRY...",     "append files to a container",         tiu_cmd_tns_append },
+    { "tns", "delete",  "FILE ENTRY...",     "remove entries from a container",     tiu_cmd_tns_delete },
+    { "tns", "get",     "FILE ENTRY -o FILE","write one entry to stdout or a file", tiu_cmd_tns_get },
+    { "tns", "verify",  "FILE",              "check structure and checksums",       tiu_cmd_tns_verify },
+    { "tns", "repack",  "FILE -o FILE",      "rewrite a container without change",  tiu_cmd_tns_repack },
     { "doc", "decode",  "FILE -o FILE",      "expand compressed document XML",      cmd_todo },
     { "doc", "encode",  "FILE -o FILE",      "compress plain document XML",         cmd_todo },
     { "doc", "show",    "FILE",              "print the document tree",             cmd_todo },
@@ -63,18 +58,18 @@ static const tiu_cmd k_cmds[] = {
     { "ndless", "pack",    "ELF -o FILE",    "wrap a native binary as a program",   cmd_todo },
     { "ndless", "info",    "FILE",           "describe a native program",           cmd_todo },
     { "ndless", "extract", "FILE -o FILE",   "unwrap a native program",             cmd_todo },
-    { "dev", "list",    "",                  "list connected calculators",          cmd_todo },
-    { "dev", "info",    "",                  "print the device descriptor",         cmd_todo },
-    { "dev", "ls",      "[PATH]",            "list a device directory",             cmd_todo },
-    { "dev", "get",     "PATH [-o FILE]",    "copy a file from the device",         cmd_todo },
-    { "dev", "put",     "FILE [-o PATH]",    "copy a file to the device",           cmd_todo },
-    { "dev", "rm",      "PATH...",           "delete device files",                 cmd_todo },
-    { "dev", "mv",      "SRC DST",           "move or rename on the device",        cmd_todo },
-    { "dev", "mkdir",   "PATH",              "create a device directory",           cmd_todo },
-    { "dev", "df",      "",                  "show device storage usage",           cmd_todo },
+    { "dev", "list",    "",                  "list connected calculators",          tiu_cmd_dev_list },
+    { "dev", "info",    "",                  "print the device descriptor",         tiu_cmd_dev_info },
+    { "dev", "ls",      "[PATH]",            "list a device directory",             tiu_cmd_dev_ls },
+    { "dev", "get",     "PATH [-o FILE]",    "copy a file from the device",         tiu_cmd_dev_get },
+    { "dev", "put",     "FILE [-o PATH]",    "copy a file to the device",           tiu_cmd_dev_put },
+    { "dev", "rm",      "PATH...",           "delete device files",                 tiu_cmd_dev_rm },
+    { "dev", "mv",      "SRC DST",           "move or rename on the device",        tiu_cmd_dev_mv },
+    { "dev", "mkdir",   "PATH",              "create a device directory",           tiu_cmd_dev_mkdir },
+    { "dev", "df",      "",                  "show device storage usage",           tiu_cmd_dev_df },
     { "dev", "shot",    "[-o FILE]",         "capture the device screen",           cmd_todo },
     { "dev", "key",     "KEY...",            "inject keypad input",                 cmd_todo },
-    { "dev", "ping",    "",                  "check that the link is alive",        cmd_todo },
+    { "dev", "ping",    "",                  "check that the link is alive",        tiu_cmd_dev_ping },
     { "dev", "sendos",  "FILE",              "send an OS bundle to the device",     cmd_todo },
     { "flash", "info",  "IMAGE",             "describe a flash image",              cmd_todo },
     { "flash", "create","-o IMAGE",          "assemble a flash image",              cmd_todo },
@@ -141,23 +136,33 @@ int main(int argc, char **argv) {
     rest = malloc(sizeof(char *) * (size_t)(argc + 1));
     if (!rest) { fprintf(stderr, "tiu: out of memory\n"); return TIU_E_IO; }
     rest[nrest++] = argv[0];
+    /* Global options are only recognised before the group name, like git. Once
+       the group appears, everything after it belongs to the command, so a
+       command-local --version is not eaten by the tool's own --version. */
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+            usage_all(stdout);
+            free(rest);
+            return TIU_OK;
+        }
+        if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
+            printf("tiu %s\n", TIU_VERSION);
+            free(rest);
+            return TIU_OK;
+        }
+        if (strcmp(a, "--json") && strcmp(a, "--no-color") && strcmp(a, "-q")
+            && strcmp(a, "--quiet") && strcmp(a, "-v") && strcmp(a, "--verbose")
+            && strcmp(a, "-n") && strcmp(a, "--dry-run")) {
+            break;
+        }
         if (!strcmp(a, "--json")) tiu_g.json = true;
         else if (!strcmp(a, "--no-color")) tiu_g.color = false;
         else if (!strcmp(a, "-q") || !strcmp(a, "--quiet")) tiu_g.verbose = -1;
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) tiu_g.verbose = 1;
         else if (!strcmp(a, "-n") || !strcmp(a, "--dry-run")) tiu_g.dry_run = true;
-        else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
-            printf("tiu %s\n", TIU_VERSION);
-            free(rest);
-            return TIU_OK;
-        } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
-            usage_all(stdout);
-            free(rest);
-            return TIU_OK;
-        } else rest[nrest++] = argv[i];
     }
+    for (; i < argc; i++) rest[nrest++] = argv[i];
 
     if (nrest < 2) {
         usage_all(stderr);
@@ -169,6 +174,11 @@ int main(int argc, char **argv) {
         usage_group(stderr, rest[1]);
         free(rest);
         return TIU_E_USAGE;
+    }
+    if (nrest == 3 && (!strcmp(rest[2], "-h") || !strcmp(rest[2], "--help"))) {
+        usage_group(stdout, rest[1]);
+        free(rest);
+        return TIU_OK;
     }
 
     cmd = find_cmd(rest[1], rest[2]);

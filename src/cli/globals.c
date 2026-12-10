@@ -1,0 +1,32 @@
+#include "cli.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Process-wide option state and the helpers every command shares. Kept out of
+   main.c so tests can link the command code without dragging in main(). */
+
+tiu_globals tiu_g = { false, true, false, 0 };
+
+void tiu_progress(const char *fmt, ...) {
+    va_list ap;
+    if (tiu_g.verbose < 0) return;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
+bool tiu_want_help(int argc, char **argv) {
+    int i;
+    for (i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return true;
+    }
+    return false;
+}
+
+int tiu_usage_unknown(const tiu_cmd *c) {
+    fprintf(stderr, "tiu: unexpected argument or option\n");
+    fprintf(stderr, "usage: tiu %s %s %s\n", c->group, c->verb, c->args ? c->args : "");
+    return TIU_E_USAGE;
+}
