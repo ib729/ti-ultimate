@@ -28,6 +28,7 @@ int tiu_cmd_dev_df(int argc, char **argv);
 int tiu_cmd_dev_ping(int argc, char **argv);
 int tiu_cmd_dev_shot(int argc, char **argv);
 int tiu_cmd_doc_show(int argc, char **argv);
+int tiu_cmd_doc_settings(int argc, char **argv);
 
 int tiu_cmd_doc_decode(int argc, char **argv);
 int tiu_cmd_doc_encode(int argc, char **argv);
@@ -35,6 +36,8 @@ int tiu_cmd_img_list(int argc, char **argv);
 int tiu_cmd_img_info(int argc, char **argv);
 int tiu_cmd_img_extract(int argc, char **argv);
 int tiu_cmd_flash_info(int argc, char **argv);
+int tiu_cmd_img_add(int argc, char **argv);
+int tiu_cmd_img_rm(int argc, char **argv);
 int tiu_cmd_dev_key(int argc, char **argv);
 int tiu_cmd_dev_sendos(int argc, char **argv);
 
