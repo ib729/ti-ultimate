@@ -1,4 +1,5 @@
 #include "cli.h"
+#include "cli/commands.h"
 #include "common/err.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,27 +12,6 @@ static int cmd_todo(int argc, char **argv) {
     fprintf(stderr, "tiu: not implemented yet\n");
     return TIU_E_USAGE;
 }
-
-/* Implemented in the tns and dev translation units. */
-extern int tiu_cmd_tns_info(int, char **);
-extern int tiu_cmd_tns_list(int, char **);
-extern int tiu_cmd_tns_verify(int, char **);
-extern int tiu_cmd_tns_get(int, char **);
-extern int tiu_cmd_tns_extract(int, char **);
-extern int tiu_cmd_tns_create(int, char **);
-extern int tiu_cmd_tns_append(int, char **);
-extern int tiu_cmd_tns_delete(int, char **);
-extern int tiu_cmd_tns_repack(int, char **);
-extern int tiu_cmd_dev_list(int, char **);
-extern int tiu_cmd_dev_info(int, char **);
-extern int tiu_cmd_dev_ls(int, char **);
-extern int tiu_cmd_dev_get(int, char **);
-extern int tiu_cmd_dev_put(int, char **);
-extern int tiu_cmd_dev_rm(int, char **);
-extern int tiu_cmd_dev_mv(int, char **);
-extern int tiu_cmd_dev_mkdir(int, char **);
-extern int tiu_cmd_dev_df(int, char **);
-extern int tiu_cmd_dev_ping(int, char **);
 
 static const tiu_cmd k_cmds[] = {
     { "tns", "list",    "FILE",              "list container entries",              tiu_cmd_tns_list },
