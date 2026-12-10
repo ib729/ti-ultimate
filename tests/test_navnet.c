@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "cli.h"
+#include "common/err.h"
 #include "dev/navnet.h"
 
 static int g_checks;
@@ -99,8 +100,14 @@ static void test_checksum_vectors(void) {
         CHECK_MSG(got == VEC[i].want, "vector %zu (%zu bytes): got 0x%04X want 0x%04X",
                   i, VEC[i].n, (unsigned)got, (unsigned)VEC[i].want);
     }
+    /* Every other entry point in navnet.c refuses a NULL buffer with an error,
+       so the sum does too rather than quietly returning a value. */
+    tiu_error_clear();
     CHECK(tiu_nn_checksum(NULL, 0) == 0x0000, "NULL data sums to zero");
+    CHECK(tiu_err.code == TIU_E_USAGE, "and says why");
+    tiu_error_clear();
     CHECK(tiu_nn_checksum(NULL, 5) == 0x0000, "NULL data with a length does not crash");
+    CHECK(tiu_err.code == TIU_E_USAGE, "and says why there too");
     /* Byte order matters: the sum reads big-endian words. */
     {
         static const uint8_t AB[] = { 0x12, 0x34 };

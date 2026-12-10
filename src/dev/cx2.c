@@ -62,11 +62,16 @@
 
 /* Wire tracing for hardware bring-up: TIU_TRACE=1 in the environment prints
  * every message in both directions to stderr.  A protocol that can only be
- * checked against a real calculator is worth being able to watch. */
+ * checked against a real calculator is worth being able to watch.  The setting
+ * is read once and never changes, which is the only state in this file that is
+ * not per-device. */
 static int tracing(void) {
     static int on = -1;
 
-    if (on < 0) on = getenv("TIU_TRACE") != NULL;
+    if (on < 0) {
+        const char *v = getenv("TIU_TRACE");
+        on = (v != NULL && strcmp(v, "0") != 0);
+    }
     return on;
 }
 
@@ -209,10 +214,11 @@ static int send_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size_t
         return TIU_E_FORMAT;
     }
     trace_msg("TX", h, payload, n);
-    rc = write_all(c, c->tx, total);
-    if (rc != TIU_OK) return rc;
+    /* Burnt before the write, not after: a half-written message must not leave
+     * its number free to be handed out again on a later message. */
     c->seq++;
-    return TIU_OK;
+    rc = write_all(c, c->tx, total);
+    return rc;
 }
 
 /* An ack carries no number of its own: it echoes the sequence number of the
@@ -225,6 +231,7 @@ static int send_ack(tiu_cx2 *c, const tiu_nn_hdr *h) {
                       (unsigned)h->service);
         return TIU_E_FORMAT;
     }
+    trace_msg("TX", h, NULL, 0);
     return write_all(c, c->tx, total);
 }
 
@@ -309,7 +316,6 @@ static int dispatch(tiu_cx2 *c, const tiu_nn_hdr *h, const uint8_t *pl, size_t n
         break;
     }
     case TIU_NN_SVC_STREAM:
-        if (n == 0) break;
         rc = queue_put(c, pl, n);
         if (rc != TIU_OK) return rc;
         ev->kind = CX2_EV_STREAM;

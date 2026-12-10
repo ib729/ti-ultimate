@@ -8,7 +8,8 @@
  *       -Wall -Wextra -Wpedantic -Werror -Wno-unused-parameter -Isrc \
  *       -o /tmp/t_cx2 tests/test_cx2.c src/dev/cx2.c src/dev/navnet.c \
  *       src/dev/mock.c src/dev/transport.c src/dev/usb.c \
- *       src/common/alloc.c src/common/buf.c src/common/err.c && /tmp/t_cx2
+ *       src/common/alloc.c src/common/buf.c src/common/err.c \\
+ *       src/common/path.c && /tmp/t_cx2
  *
  * src/dev/usb.c is here only so that tiu_transport_select("usb") has the real
  * symbol to call; common/json.c is deliberately not linked, it needs main().
@@ -665,6 +666,19 @@ static void test_read_failure_is_not_idle(void) {
     CHECK(got == 0, "and reports no bytes");
     CHECK(strcmp(tiu_error_str(), MOCK_FAIL_TEXT) == 0,
           "the transport's own error text survives the tunnel");
+
+    /* TIU_E_DEVICE is exactly what the USB backend reports for an unplugged
+       calculator, and the tunnel used to swallow it as "nothing to read".  It
+       has to come through like any other failure. */
+    tiu_mock_reset();
+    c = live_dev();
+    tiu_mock_fail_next_read(TIU_E_DEVICE);
+    got = 99;
+    CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_E_DEVICE,
+          "an unplugged calculator is not reported as an idle wire");
+    CHECK(got == 0, "and carries no bytes");
+    CHECK(strcmp(tiu_error_str(), MOCK_FAIL_TEXT) == 0,
+          "the unplugged message reaches the caller");
 
     /* One shot: the same wire is idle on the next read, not broken for ever. */
     got = 99;

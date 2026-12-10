@@ -40,7 +40,10 @@ uint16_t tiu_nn_checksum(const void *data, size_t n) {
     uint32_t acc = 0;
     size_t i;
 
-    if (!p) return 0; /* NULL with a length is not worth crashing over */
+    if (!p) {
+        tiu_error_set(TIU_E_USAGE, "navnet: no data to sum");
+        return 0;
+    }
     /* Folding after every word keeps acc within 17 bits, so the odd byte below
      * needs one more fold at most. */
     for (i = 0; i + 1 < n; i += 2) acc = fold(acc + tiu_rd16be(p + i));

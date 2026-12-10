@@ -129,7 +129,7 @@ static int sk_read_exact(tiu_session *s, void *dst, size_t n, bool *idle) {
             return TIU_E_DEVICE;
         }
         if (got > n - done) {
-            tiu_error_set(TIU_E_DEVICE, "link: transport returned more bytes than asked");
+            tiu_error_set(TIU_E_IO, "link: transport returned more bytes than asked");
             return TIU_E_IO;
         }
         done += got;
@@ -232,8 +232,10 @@ static int sk_frame_write(tiu_session *s, uint16_t src_sid, uint16_t dst_sid,
     while (off < len) {
         size_t done = 0;
         int rc = wire_write(s, frame + off, len - off, &done);
-        if (rc != 0 || done == 0) {
-            tiu_error_set(TIU_E_DEVICE, "link: cannot write to the device");
+        if (rc != 0) return rc;   /* the transport already said what broke */
+        if (done == 0) {
+            tiu_error_set(TIU_E_DEVICE, "link: the device took none of %zu bytes",
+                          len - off);
             return TIU_E_DEVICE;
         }
         if (done > len - off) {
