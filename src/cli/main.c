@@ -1,6 +1,7 @@
 #include "cli.h"
 #include "cli/commands.h"
 #include "common/err.h"
+#include "img/imgw.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,13 +28,13 @@ static const tiu_cmd k_cmds[] = {
     { "doc", "encode",  "FILE -o FILE",      "compress plain document XML",         tiu_cmd_doc_encode },
     { "doc", "show",    "FILE",              "print the document tree",             tiu_cmd_doc_show },
     { "doc", "pages",   "FILE",              "list pages and widgets",              cmd_todo },
-    { "doc", "settings","FILE",              "read or write document settings",     cmd_todo },
+    { "doc", "settings","FILE [--set KEY VALUE ...]",                                "read or write document settings", tiu_cmd_doc_settings },
     { "doc", "new",     "SOURCE... -o FILE", "build a document from sources",       cmd_todo },
     { "img", "list",    "FILE",              "list image resources",                tiu_cmd_img_list },
     { "img", "info",    "ENTRY",             "describe one image resource",         tiu_cmd_img_info },
     { "img", "extract", "FILE -o DIR",       "write image resources as PNG or BMP", tiu_cmd_img_extract },
-    { "img", "add",     "FILE --name N PNG", "add an image resource",               cmd_todo },
-    { "img", "rm",      "FILE --name N",     "remove an image resource",            cmd_todo },
+    { "img", "add",     "FILE --name N PNG", "add an image resource",               tiu_cmd_img_add },
+    { "img", "rm",      "FILE --name N",     "remove an image resource",            tiu_cmd_img_rm },
     { "img", "convert", "IN -o OUT",         "convert between image encodings",     cmd_todo },
     { "ndless", "pack",    "ELF -o FILE",    "wrap a native binary as a program",   cmd_todo },
     { "ndless", "info",    "FILE",           "describe a native program",           cmd_todo },
