@@ -35,6 +35,23 @@ static bool read_yes(void) {
     return line[0] == 'y' || line[0] == 'Y';
 }
 
+/* Removes whatever the path names.  The device has one call for a file and a
+   different one for an empty folder, and it answers a folder sent to the file
+   call by refusing the request, so the two have to be told apart first. */
+static int remove_one(tiu_session *s, const char *path) {
+    tiu_dev_entry e;
+
+    memset(&e, 0, sizeof e);
+    if (tiu_fs_attr(s, path, &e) == TIU_OK)
+        return e.is_dir ? tiu_fs_rmdir(s, path) : tiu_fs_delete(s, path);
+
+    /* No attributes to go on: try the file call, then the folder one. */
+    tiu_error_clear();
+    if (tiu_fs_delete(s, path) == TIU_OK) return TIU_OK;
+    tiu_error_clear();
+    return tiu_fs_rmdir(s, path);
+}
+
 int tiu_cmd_dev_rm(int argc, char **argv) {
     const char **paths, **done;
     tiu_session *s = NULL;
@@ -103,7 +120,7 @@ int tiu_cmd_dev_rm(int argc, char **argv) {
             }
         }
         tiu_error_clear();
-        if (tiu_fs_delete(s, p) == TIU_OK) {
+        if (remove_one(s, p) == TIU_OK) {
             done[removed++] = p;
         } else {
             snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "rejected");
