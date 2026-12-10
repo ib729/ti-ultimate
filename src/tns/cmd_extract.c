@@ -18,6 +18,7 @@
 #include "common/str.h"
 #include "common/zio.h"
 #include "crypto/m13.h"
+#include "tns/decode.h"
 #include "tixc/tixc.h"
 #include "tns/zip.h"
 #include <stdio.h>
@@ -127,39 +128,7 @@ static int join_checked(char *dst, size_t cap, const char *a, const char *b) {
  * TIXC token stream once decrypted; expand it when the body really carries
  * one. */
 static int decode_entry(const tiu_zip_entry *e, const tiu_buf *stored, tiu_buf *plain) {
-    int rc;
-
-    switch (e->method) {
-    case 13: {
-        tiu_buf inner;
-        tiu_buf_init(&inner);
-        rc = tiu_m13_decode(stored->data, stored->len, &inner);
-        if (rc == TIU_OK) {
-            if (inner.len >= 8 && memcmp(inner.data, "TIXC0100", 8) == 0) {
-                rc = tiu_tixc_decode(inner.data, inner.len, plain);
-            } else {
-                rc = tiu_buf_append(plain, inner.data, inner.len);
-            }
-        }
-        tiu_buf_free(&inner);
-        return rc;
-    }
-    case 8:
-        /* The declared size is only a hint: containers in the wild carry stale
-         * ones. Cap by a fixed ceiling instead and report a mismatch. */
-        rc = tiu_inflate(stored->data, stored->len, TIU_EXTRACT_MAX_PLAIN, plain);
-        if (rc == TIU_OK && e->usize != 0 && plain->len != (size_t)e->usize) {
-            tiu_progress("entry %s: inflated %zu bytes, directory says %lu", e->name, plain->len,
-                         (unsigned long)e->usize);
-        }
-        return rc;
-    case 0:
-        return tiu_buf_append(plain, stored->data, stored->len);
-    default:
-        tiu_progress("entry %s: method %u is not decodable, keeping stored bytes", e->name,
-                     (unsigned)e->method);
-        return tiu_buf_append(plain, stored->data, stored->len);
-    }
+    return tiu_tns_decode_entry(e, stored, TIU_EXTRACT_MAX_PLAIN, plain);
 }
 
 /* One manifest record. The method-13 header parameters are carried along so a

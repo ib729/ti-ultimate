@@ -4,6 +4,7 @@
 #include "common/json.h"
 #include "common/zio.h"
 #include "crypto/m13.h"
+#include "tns/decode.h"
 #include "tns/container.h"
 #include "tns/zip.h"
 #include <stdbool.h>
@@ -103,28 +104,10 @@ int tiu_cmd_tns_get(int argc, char **argv) {
     }
     rc = tiu_zip_raw(&z, e, &stored);
     if (rc != TIU_OK) goto out;
-    switch (e->method) {
-    case 0:
-        bytes = stored.data;
-        nbytes = stored.len;
-        break;
-    case 8:
-        rc = tiu_inflate(stored.data, stored.len, plain_limit(e, stored.len), &plain);
-        bytes = plain.data;
-        nbytes = plain.len;
-        break;
-    case 13:
-        rc = tiu_m13_decode(stored.data, stored.len, &plain);
-        bytes = plain.data;
-        nbytes = plain.len;
-        break;
-    default:
-        tiu_error_set(TIU_E_FORMAT, "%s: compression method %u is not supported", e->name,
-                      (unsigned)e->method);
-        rc = TIU_E_FORMAT;
-        break;
-    }
+    rc = tiu_tns_decode_entry(e, &stored, plain_limit(e, stored.len), &plain);
     if (rc != TIU_OK) goto out;
+    bytes = plain.data;
+    nbytes = plain.len;
     rc = tiu_io_write(out, bytes, nbytes);
     if (rc != TIU_OK) goto out;
     if (json) {
