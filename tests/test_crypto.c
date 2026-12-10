@@ -322,7 +322,6 @@ static int load_vector(m13_vector *v) {
         tiu_buf_free(&file);
     }
     if (i == sizeof paths / sizeof paths[0]) {
-        printf("FAIL  cannot read tns-tool-wasm/convert/plantilla.tns\n");
         return -1;
     }
     /* First local header: 10-byte *TIMLP#### signature, then standard fields. */
@@ -359,7 +358,10 @@ static void test_real_payload(void) {
     size_t i, good = 0;
     int rc;
 
-    if (load_vector(&v) != 0) { failures++; return; }
+    if (load_vector(&v) != 0) {
+        printf("skip  real method-13 vector not present (reference tree is gitignored)\n");
+        return;
+    }
 
     memset(&h, 0, sizeof h);
     rc = tiu_m13_parse(v.payload, v.len, &h);
