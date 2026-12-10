@@ -10,6 +10,7 @@
 #include "common/err.h"
 #include "common/alloc.h"
 
+#include <sys/types.h>
 #include <libusb-1.0/libusb.h>
 
 #include <limits.h>
@@ -130,6 +131,7 @@ static int usb_open_matching(tiu_usb_dev *h) {
     ssize_t i;
     int denied = 0;
     int opened = 0;
+    int cx2_seen = 0;
 
     count = libusb_get_device_list(h->lctx, &list);
     if (count < 0) {
@@ -146,7 +148,14 @@ static int usb_open_matching(tiu_usb_dev *h) {
         if (dd.idVendor != TIU_USB_VID) {
             continue;
         }
-        if (dd.idProduct != TIU_USB_PID_CLASSIC && dd.idProduct != TIU_USB_PID_CX2) {
+        if (dd.idProduct == TIU_USB_PID_CX2) {
+            /* A CX II wraps every Link packet in NavNet SE, which is not
+               implemented here. Say so, rather than open it and let the
+               handshake time out with a message that blames the cable. */
+            cx2_seen = 1;
+            continue;
+        }
+        if (dd.idProduct != TIU_USB_PID_CLASSIC) {
             continue;
         }
         rc = libusb_open(list[i], &dev);
@@ -165,6 +174,10 @@ static int usb_open_matching(tiu_usb_dev *h) {
         if (denied > 0) {
             tiu_error_set(TIU_E_DEVICE,
                           "TI-Nspire is attached but cannot be opened (permissions, or in use)");
+        } else if (cx2_seen) {
+            tiu_error_set(TIU_E_DEVICE,
+                          "a TI-Nspire CX II is attached; this build speaks the classic "
+                          "protocol only and cannot drive a CX II yet");
         } else {
             tiu_error_set(TIU_E_DEVICE, "no TI-Nspire found (USB 0451:e012 or 0451:e022)");
         }
