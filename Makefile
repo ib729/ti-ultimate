@@ -15,6 +15,12 @@ USB := $(shell printf '#include <libusb-1.0/libusb.h>\n' | $(CC) -E -x c - >/dev
 ifeq ($(USB),1)
 CFLAGS += -DTIU_HAVE_LIBUSB=1
 LDLIBS += -lusb-1.0
+else
+# Without the headers the binary still builds and every file command still
+# works, but the device commands cannot find a calculator. Say so here: the
+# alternative is a user wondering why their CX II is invisible.
+$(warning libusb-1.0 headers not found: building WITHOUT calculator support)
+$(warning install libusb1-devel (Fedora) or libusb (Debian, Arch) and run "make re")
 endif
 
 all: $(BIN)
