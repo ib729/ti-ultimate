@@ -17,6 +17,7 @@
 #include "tixc/tixc.h"
 #include "tns/zip.h"
 #include "tns/zipw.h"
+#include "tns/decode.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -26,7 +27,6 @@
 #define TIU_TNS_VERSION_DEFAULT 0x0900u
 /* Counter seed stamped into a freshly encrypted document. Read back from a
  * real container (tns-tool-wasm/convert/plantilla.tns, method-13 header). */
-#define TIU_M13_SEED 0xF34D93B0u
 
 static void usage(void) {
     fprintf(stderr, "usage: tiu tns append FILE ENTRY...\n");
@@ -159,7 +159,7 @@ static int build_entry(const char *path, const char *name, tiu_zip_item *it, tiu
     if (ends_with_ci(name, ".xml")) {
         tiu_m13_header h;
         it->method = 13;
-        rc = tiu_m13_default_header(&h, TIU_M13_SEED);
+        rc = tiu_m13_default_header(&h, tiu_tns_new_seed());
         if (rc == TIU_OK) rc = build_doc_payload(&plain, &h, stored);
     } else {
         it->method = 8;
@@ -254,6 +254,7 @@ int tiu_cmd_tns_append(int argc, char **argv) {
         tiu_buf out;
         tiu_buf_init(&out);
         rc = tiu_zip_write(items, total, version, &out);
+        if (rc == TIU_OK) rc = tiu_check_write(in_path);
         if (rc == TIU_OK) rc = tiu_write_atomic(in_path, out.data, out.len);
         tiu_buf_free(&out);
     }

@@ -21,6 +21,7 @@
 #include "crypto/m13.h"
 #include "tixc/tixc.h"
 #include "tns/zipw.h"
+#include "tns/decode.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,7 +34,6 @@
 #define TIU_TNS_VERSION_DEFAULT 0x0900u
 /* Counter seed stamped into a freshly encrypted document. Read back from a
  * real container (tns-tool-wasm/convert/plantilla.tns, method-13 header). */
-#define TIU_M13_SEED 0xF34D93B0u
 
 typedef struct {
     char name[TIU_CREATE_MAX_NAME];
@@ -447,7 +447,7 @@ static bool safe_rel(const char *p) {
 static void ensure_m13(src_entry *e) {
     if (e->have_m13) return;
     memset(&e->m13, 0, sizeof e->m13);
-    (void)tiu_m13_default_header(&e->m13, TIU_M13_SEED);
+    (void)tiu_m13_default_header(&e->m13, tiu_tns_new_seed());
     e->have_m13 = true;
 }
 
@@ -705,7 +705,12 @@ static int scan_dir(const char *dir, const char *out_path, src_entry **out_list,
             goto done;
         }
         if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (out_path != NULL && strcmp(path, out_path) == 0) continue;
+        /* Skip a previous run's output. Compare basenames as well as full
+           paths, because "create . -o doc.tns" spells the same file two ways
+           and packing it makes the container grow on every run. */
+        if (out_path != NULL
+            && (!strcmp(path, out_path)
+                || !strcmp(tiu_basename(path), tiu_basename(out_path)))) continue;
         if (n == cap) {
             size_t ncap = cap ? cap * 2 : 16;
             grown = tiu_realloc(names, ncap * sizeof *grown);
@@ -820,7 +825,7 @@ static int build_container(const char *dir, const src_entry *src, size_t n, uint
             if (src[i].have_m13) {
                 h = src[i].m13;
             } else {
-                rc = tiu_m13_default_header(&h, TIU_M13_SEED);
+                rc = tiu_m13_default_header(&h, tiu_tns_new_seed());
             }
             if (rc == TIU_OK) rc = build_doc_payload(&plain, &h, &bufs[i]);
             items[i].crc32 = tiu_crc32(plain.data, plain.len);
@@ -844,6 +849,7 @@ next:
         tiu_buf out;
         tiu_buf_init(&out);
         rc = tiu_zip_write(items, n, version, &out);
+        if (rc == TIU_OK) rc = tiu_check_write(out_path);
         if (rc == TIU_OK) rc = tiu_write_atomic(out_path, out.data, out.len);
         tiu_buf_free(&out);
     }

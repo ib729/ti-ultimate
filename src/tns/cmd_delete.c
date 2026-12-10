@@ -10,6 +10,8 @@
 #include "common/err.h"
 #include "common/path.h"
 #include "tns/zip.h"
+#include <string.h>
+#include <unistd.h>
 #include "tns/zipw.h"
 #include <stdio.h>
 #include <string.h>
@@ -79,6 +81,7 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
     size_t kept = 0;
     uint16_t version;
     bool opened = false;
+    int force = 0;
     int rc = TIU_OK;
     int i;
 
@@ -87,11 +90,38 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
         return TIU_E_USAGE;
     }
     if (argv[0][0] == '-' && argv[0][1] != '\0') {
-        tiu_error_set(TIU_E_USAGE, "unknown option %s", argv[0]);
-        usage();
-        return TIU_E_USAGE;
+        if (!strcmp(argv[0], "-f") || !strcmp(argv[0], "--force")) {
+            force = 1;
+            argv++;
+            argc--;
+            if (argc < 2) { usage(); return TIU_E_USAGE; }
+        } else {
+            tiu_error_set(TIU_E_USAGE, "unknown option %s", argv[0]);
+            usage();
+            return TIU_E_USAGE;
+        }
     }
     in_path = argv[0];
+
+    /* Deleting is destructive and rewrites the file in place, so it needs -f or
+       a real confirmation. stdin redirected is not a confirmation. */
+    if (!force) {
+        if (!isatty(STDIN_FILENO)) {
+            tiu_error_set(TIU_E_USAGE, "refusing to delete from %s without -f "
+                                       "(stdin is not a tty)", in_path);
+            return TIU_E_USAGE;
+        }
+        fprintf(stderr, "remove from %s:", in_path);
+        for (i = 1; i < argc; i++) fprintf(stderr, " %s", argv[i]);
+        fprintf(stderr, " [y/N] ");
+        {
+            char answer[8];
+            if (!fgets(answer, sizeof answer, stdin) || (answer[0] != 'y' && answer[0] != 'Y')) {
+                tiu_error_set(TIU_E_USAGE, "aborted");
+                return TIU_E_USAGE;
+            }
+        }
+    }
 
     tiu_buf_init(&file);
     memset(&z, 0, sizeof z);
@@ -154,6 +184,7 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
         tiu_buf out;
         tiu_buf_init(&out);
         rc = tiu_zip_write(items, kept, version, &out);
+        if (rc == TIU_OK) rc = tiu_check_write(in_path);
         if (rc == TIU_OK) rc = tiu_write_atomic(in_path, out.data, out.len);
         tiu_buf_free(&out);
     }

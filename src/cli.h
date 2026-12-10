@@ -36,6 +36,10 @@ extern tiu_globals tiu_g;
 int  tiu_usage_unknown(const tiu_cmd *c);
 bool tiu_want_help(int argc, char **argv);
 void tiu_progress(const char *fmt, ...);
+
+/* Honour -n, and refuse to modify a container in place without -f or a tty.
+   Returns TIU_OK when the caller may proceed. */
+int tiu_check_write(const char *path);
 bool tiu_pretty_json(void);
 
 #endif
