@@ -15,6 +15,7 @@ int tiu_cmd_tns_create(int argc, char **argv);
 int tiu_cmd_tns_append(int argc, char **argv);
 int tiu_cmd_tns_delete(int argc, char **argv);
 int tiu_cmd_tns_repack(int argc, char **argv);
+int tiu_cmd_tns_new(int argc, char **argv);
 
 int tiu_cmd_dev_list(int argc, char **argv);
 int tiu_cmd_dev_info(int argc, char **argv);
