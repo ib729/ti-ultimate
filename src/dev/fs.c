@@ -309,6 +309,7 @@ int tiu_fs_get(tiu_session *s, const char *path, tiu_buf *out) {
     tiu_buf req, rep;
     size_t start;
     uint32_t left;
+    unsigned stalls = 0;
     char label[TIU_ERRMSG];
     int rc;
 
@@ -351,6 +352,21 @@ int tiu_fs_get(tiu_session *s, const char *path, tiu_buf *out) {
             break;
         }
         take = rep.len - 1;
+        /* A device that answers with an empty contents packet would spin here
+           forever, ACKing and re-requesting until the process is killed, and it
+           dies without the terminal status byte, which wedges the link. Zero
+           progress is a protocol error. Two in a row is a broken peer, not a
+           hiccup. */
+        if (take == 0) {
+            if (++stalls > 2) {
+                tiu_error_set(TIU_E_FORMAT, "%s: device keeps sending empty contents packets "
+                                            "with %u bytes outstanding", label, (unsigned)left);
+                rc = TIU_E_FORMAT;
+                break;
+            }
+        } else {
+            stalls = 0;
+        }
         if (take > left) {
             tiu_error_set(TIU_E_FORMAT, "%s: device sent more than the announced length", label);
             rc = TIU_E_FORMAT;
@@ -412,10 +428,10 @@ int tiu_fs_put(tiu_session *s, const char *path, const void *data, size_t n) {
             goto done;
         }
     }
-    /* A zero-length file sends no contents at all, so there is no result to
-       wait for afterwards either. */
-    if (n == 0) goto done;
-
+    /* A zero-length file sends no contents, but the device still answers with a
+       result. Skipping that read leaves the status byte queued, and the next
+       command reads it as its own reply - which is how a refused delete gets
+       reported as success. Read it unconditionally. */
     while (!rc && off < n) {
         uint8_t chunk[1 + TIU_FM_CONTENTS];
         size_t take = n - off < TIU_FM_CONTENTS ? n - off : TIU_FM_CONTENTS;

@@ -669,7 +669,11 @@ static void test_file_put(void) {
 
 /* A zero-length write opens the file and sends nothing else. */
 static void test_file_put_empty(void) {
+    /* READY, then the result the device sends after the (absent) contents. The
+       result is read unconditionally: leaving it queued makes the next command
+       consume it, which is how a refused delete once looked like success. */
     static const uint8_t ready[] = { 0x04 };
+    static const uint8_t result[] = { 0xFF, 0x00 };
     tiu_session *s = open_ready();
     const tiu_buf *sent;
     wire_frame f;
@@ -679,6 +683,7 @@ static void test_file_put_empty(void) {
     if (!s) return;
     mark = tiu_mock_sent()->len;
     q_answer(SID_FS, ready, sizeof ready);
+    q_answer(SID_FS, result, sizeof result);
     CHECK(tiu_fs_put(s, "/e.tns", "", 0) == TIU_OK);
     sent = tiu_mock_sent();
     off = mark;
