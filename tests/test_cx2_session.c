@@ -1,33 +1,44 @@
 /* The CX II bring-up end to end: one real tiu_session on a mock that reports
  * 0xE022, with a scripted calculator on the other end of the wire.
  *
- * The calculator drives.  It asks for an address and then for the time, and
- * from then on every classic Link frame rides inside a service 0x04 Stream
- * message: the frames the session writes come back as Stream payloads, and
- * every frame the calculator answers with is wrapped the same way and first
- * acks the host message it answers.  So the whole classic handshake - address
- * assignment, refused login, dropped login service, echo round trip - has to
- * complete without one unframed byte reaching the transport.
+ * What it models is a conversation traced on a real CX II CAS (0451:e022):
+ *
+ * Tunnel (NavNet SE).  The calculator asks for an address with a broadcast
+ * service 0x01 message, asks about an unknown service (0x08, wanting an ack),
+ * then asks for the time (0x02).  The host answers 0x80 twice, 81 03, and the
+ * 29-byte time reply, and the tunnel is up; from then on every Stream message
+ * the host sends is acked with service 0x04 | 0x80 and the same sequence
+ * number.
+ *
+ * Link, inside the tunnel.  The CX II was already discovered in the tunnel, so
+ * it never sends a Link address request and never logs in: the host assigns the
+ * address it already has and proves the link with the echo probe, which the
+ * device answers with the same payload.  Neither side sends a Link ACK or NACK
+ * - the Stream ack has already confirmed delivery, and answering a control
+ * frame only provokes the calculator into refusing the answer.
+ *
+ * The classic wire (0xE012) is untouched by all of that and still runs the whole
+ * sequence: address request, assignment, refused login, dropped login service,
+ * echo round trip, every frame acked at the Link layer.
  *
  * Wire facts this file relies on (dev/session.c, dev/cx2.c, dev/navnet.h):
- *   - the host answers the address request twice with 0x80 and the time
- *     request with a 29-byte message, so three of its own sequence numbers are
- *     spent before the first Stream message goes out.
- *   - the host originates exactly one message per Link frame it sends, each
- *     wanting an ack: service 0x04 | 0x80, no payload, the sequence number
- *     echoed.  A number that does not match is what makes tiu_cx2_write give
- *     up, so the tunnel acks below have to track the host's own counter.
- *   - the calculator's own messages want no ack, so the host never answers
- *     them with one.
- *   - a Stream payload is one whole Link frame, so the bytes the classic wire
- *     would carry and the bytes inside the tunnel are the same bytes.
+ *   - the host allocates one NavNet sequence number per message it originates,
+ *     starting at 0: two address answers, the unknown-service answer, the time
+ *     answer, then one per Stream message.  An ack takes no number of its own;
+ *     it echoes the one it answers, so numbers repeat in the log.
+ *   - a host Stream message wants an ack (req_ack bit 0); the calculator's own
+ *     messages want none, except the unknown-service question.
+ *   - a Stream payload is one whole Link frame, framed exactly as it would be on
+ *     a classic wire; only the set of frames differs, since the tunnel carries
+ *     data frames and nothing else.
+ *   - a Link control frame's payload is the destination SID of the packet it
+ *     answers, big-endian.
  *
- * Two things beyond the happy path are checked here.  A wire that goes away
- * once the tunnel is live has to reach the session as the transport's own error
- * and not as an idle poll, or a caller cannot tell a dead cable from silence.
- * And an open that fails with the tunnel already up is the only path through
- * sk_free that has to release the tunnel and the transport together, so the
- * mock counts its closes and the test insists on exactly one.
+ * Two things beyond the happy path are checked too.  A wire that goes away once
+ * the tunnel is live has to reach the session as the transport's own error and
+ * not as an idle poll.  And an open that fails with the tunnel already up is the
+ * only path through sk_free that has to release the tunnel and the transport
+ * together, so the mock counts its closes and the test insists on exactly one.
  *
  * Nothing here is a stand-in for a module: session.c, cx2.c, navnet.c, link.c
  * and mock.c are the real ones.
@@ -52,8 +63,9 @@
 #define SID_DROP  0x40DE
 #define SID_DEV   0x8013      /* the calculator's own SID for its LOGIN call */
 #define SID_ACK   0x00FF      /* ACK of a packet whose sequence is not 0 */
+#define SID_NACK  0x00D3      /* refuse: the destination service is not there */
 
-/* The service id the session hands itself for the echo bring-up. */
+/* The service id the session hands itself for the echo service. */
 #define HOST_SID_1 0x8001
 
 #define PID_CLASSIC 0xE012
@@ -65,8 +77,8 @@ static const uint8_t PING_PROBE[] = { 0x00, 'p', 'i', 'n', 'g', 0x00 };
 static const uint8_t LOGIN_CALL[] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x00 };
 static const uint8_t LOGIN_DROP[] = { 0x80, 0x00 };
 
-/* Host messages per exchange: three handshake replies, then one per Link frame
- * the host sends, plus the disconnect on close. */
+/* Host messages the longest conversation needs: four handshake replies, then one
+ * per Link frame the host sends. */
 #define MSG_MAX 16
 
 /* The words mock.c puts on an injected read failure, so a check can tell "the
@@ -107,9 +119,76 @@ static void check_bytes(const void *got, size_t n, const void *want, size_t want
 #define CHECK_BYTES(got, n, want, wantn) \
     check_bytes((got), (n), (want), (wantn), #got, __LINE__)
 
-/* The Link bytes the tunnelled run carried, concatenated, so the classic run
- * can be held against them byte for byte. */
-static tiu_buf g_tunnel_frames;
+/* ------------------------------------------------------------------ */
+/* What the host is supposed to put on the wire, frame by frame.        */
+
+/* The assignment payload: the device address 0x6401, then 0xFF 0x00. */
+static const uint8_t ASSIGN_PAYLOAD[] = { 0x64, 0x01, 0xFF, 0x00 };
+
+/* A Link control frame's payload: the destination SID of the packet it answers,
+   big-endian.  Here the login service the classic calculator called. */
+static const uint8_t LOGIN_SID[] = { 0x40, 0x50 };
+
+/* The echo service's host SID, big-endian: the payload of a control frame that
+   acknowledges it, and of the service disconnect that retires it. */
+static const uint8_t ECHO_HOST_SID[] = { 0x80, 0x01 };
+
+typedef struct {
+    uint16_t src_sid, dst_sid;
+    uint8_t  ack, seq;
+    const uint8_t *data;
+    size_t   len;
+} frame_expect;
+
+typedef struct {
+    tiu_link_hdr   hd;
+    const uint8_t *data;
+    size_t         len;
+} wire_frame;
+
+/* One Link frame from the host, held against what the calculator expects to
+   receive.  Only the fields the wire fixes are compared; the magic and both
+   checksums were already validated by the decoder. */
+static void check_frame(const wire_frame *got, const frame_expect *want, int line) {
+    check_impl(got->hd.src_addr == HOST_ADDR, "frame src_addr is the host", line);
+    check_impl(got->hd.dst_addr == DEV_ADDR, "frame dst_addr is the device", line);
+    check_impl(got->hd.src_sid == want->src_sid, "frame src_sid", line);
+    check_impl(got->hd.dst_sid == want->dst_sid, "frame dst_sid", line);
+    check_impl(got->hd.ack == want->ack, "frame ack byte", line);
+    check_impl(got->hd.seq == want->seq, "frame seq", line);
+    check_bytes(got->data, got->len, want->data, want->len, "frame payload", line);
+}
+
+#define CHECK_FRAME(got, want) check_frame((got), (want), __LINE__)
+
+/* The classic conversation: assignment, the refused login, the login service
+ * dropped, an echo round trip and a ping, each acknowledged at the Link layer,
+ * then the disconnect.  The host sends sequence 1 until the first payload its
+ * peer acknowledges, then one per payload.  A control frame carries the
+ * sequence number of the frame it answers, and the calculator sends every data
+ * frame with 1, so both acknowledgements echo 1. */
+static const frame_expect CLASSIC_WIRE[] = {
+    { SID_ADDR,   SID_ADDR, 0x00, 1, ASSIGN_PAYLOAD, sizeof ASSIGN_PAYLOAD },
+    { SID_NACK,   SID_DEV,  0x0A, 1, LOGIN_SID,      sizeof LOGIN_SID },
+    { SID_ACK,    SID_DROP, 0x0A, 1, LOGIN_SID,      sizeof LOGIN_SID },
+    { HOST_SID_1, SID_ECHO, 0x00, 1, ECHO_PROBE,     sizeof ECHO_PROBE },
+    { SID_ACK,    SID_ECHO, 0x0A, 1, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
+    { HOST_SID_1, SID_ECHO, 0x00, 2, PING_PROBE,     sizeof PING_PROBE },
+    { SID_ACK,    SID_ECHO, 0x0A, 1, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
+    { SID_DROP,   SID_ECHO, 0x00, 3, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
+};
+
+/* The CX II conversation: data frames only.  No address request is answered
+ * here, no login is refused, and nothing carries the 0x0A ack byte. */
+static const frame_expect CX2_WIRE[] = {
+    { SID_ADDR,   SID_ADDR, 0x00, 1, ASSIGN_PAYLOAD, sizeof ASSIGN_PAYLOAD },
+    { HOST_SID_1, SID_ECHO, 0x00, 1, ECHO_PROBE,     sizeof ECHO_PROBE },
+    { HOST_SID_1, SID_ECHO, 0x00, 2, PING_PROBE,     sizeof PING_PROBE },
+    { SID_DROP,   SID_ECHO, 0x00, 3, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
+};
+
+#define CLASSIC_FRAMES (sizeof CLASSIC_WIRE / sizeof CLASSIC_WIRE[0])
+#define CX2_FRAMES     (sizeof CX2_WIRE / sizeof CX2_WIRE[0])
 
 /* ------------------------------------------------------------------ */
 /* The scripted calculator.                                            */
@@ -123,18 +202,18 @@ typedef struct {
 
 /* Queues one whole NavNet message for the host to read, built with the real
  * encoder so length and checksum are the wire ones. */
-static void calc_navnet(calculator *c, uint8_t service, uint16_t seqno,
-                        const void *payload, size_t n) {
+static void calc_navnet_at(calculator *c, uint8_t service, uint8_t src, uint8_t dest,
+                           uint8_t req_ack, uint16_t seqno,
+                           const void *payload, size_t n) {
     uint8_t msg[TIU_NN_HDR + TIU_NN_MAX_PAYLOAD];
     tiu_nn_hdr h;
     size_t len;
 
     memset(&h, 0, sizeof h);
     h.service = service;
-    h.src = TIU_NN_ADDR_CALC;
-    h.dest = TIU_NN_ADDR_HOST;
-    /* req_ack stays 0: the calculator's own messages want no ack, and a host
-     * ack here would be a message neither side reads. */
+    h.src = src;
+    h.dest = dest;
+    h.req_ack = req_ack;
     h.seqno = seqno;
     len = tiu_nn_encode(&h, payload, n, msg, sizeof msg);
     if (len == 0) {
@@ -152,8 +231,24 @@ static void calc_navnet(calculator *c, uint8_t service, uint16_t seqno,
     }
 }
 
+/* A message the calculator addresses to the host, wanting no ack. */
+static void calc_navnet(calculator *c, uint8_t service, uint16_t seqno,
+                        const void *payload, size_t n) {
+    calc_navnet_at(c, service, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST, 0, seqno, payload, n);
+}
+
+/* A discovery question, which the calculator broadcasts: source and destination
+   are both 0xFF, so the ack the host sends copies those addresses swapped. */
+static void calc_discovery(calculator *c, uint8_t service, uint8_t req_ack,
+                           uint16_t seqno, const void *payload, size_t n) {
+    calc_navnet_at(c, service, TIU_NN_ADDR_ALL, TIU_NN_ADDR_ALL, req_ack, seqno,
+                   payload, n);
+}
+
 /* Queues one Link frame from the calculator: raw on a classic wire, inside a
- * Stream message when the wire is the CX II tunnel. */
+ * Stream message when the wire is the CX II tunnel.  On the tunnel the
+ * calculator never asks for an ack: it sends data frames, and the host's own
+ * Stream messages are the ones that get confirmed. */
 static void calc_frame(calculator *c, uint16_t src_addr, uint16_t dst_addr,
                        uint16_t src_sid, uint16_t dst_sid, uint8_t ack, uint8_t seq,
                        const void *data, size_t n) {
@@ -192,25 +287,34 @@ static void calc_frame(calculator *c, uint16_t src_addr, uint16_t dst_addr,
 /* Acks the Stream message the host is about to send.  The host allocates one
  * number per message it originates and checks the echo, so the calculator has
  * to know that number before the message exists: the counter starts after the
- * replies its own two questions earn and steps once per host frame.
+ * replies its own questions earn and steps once per host frame.
  * shortcut: the number is predicted from that rule, not read back off the
  * wire, so a host that answered one frame with two messages would fail here
  * instead of being followed; upgrade if the mock ever grows an interactive
  * read rather than a queue. */
 static void calc_ack_next(calculator *c) {
-    calc_navnet(c, TIU_NN_SVC_STREAM | TIU_NN_ACK, c->host_seq++, NULL, 0);
+    calc_navnet_at(c, TIU_NN_SVC_STREAM | TIU_NN_ACK, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST,
+                   0, c->host_seq++, NULL, 0);
     c->acks++;
 }
 
-/* The two questions a CX II asks before anything is tunnelled.  The three host
+/* The tunnel only: the three questions a CX II asks before anything is Link
+ * framed, in the order a CX II CAS was traced asking them.  The four host
  * replies they earn are the numbers the first Stream ack has to echo, so the
- * counter is advanced here and nowhere else. */
+ * counter is advanced here and nowhere else; the ack of the unknown-service
+ * question takes no number of its own. */
 static void calc_tunnel_up(calculator *c) {
     static const uint8_t zero = 0x00;
+    static const uint8_t one = 0x01;
 
-    calc_navnet(c, TIU_NN_SVC_ADDR, c->seq++, &zero, 1);
+    calc_discovery(c, TIU_NN_SVC_ADDR, 0, c->seq++, &zero, 1);
     c->host_seq += 2;   /* the address answer goes out twice, on purpose */
-    calc_navnet(c, TIU_NN_SVC_TIME, c->seq++, &zero, 1);
+
+    /* A question the host answers with 81 03, and which wants an ack first. */
+    calc_discovery(c, TIU_NN_SVC_UNKNOWN, 1, c->seq++, &one, 1);
+    c->host_seq += 1;   /* the answer, after the ack that echoed this number */
+
+    calc_discovery(c, TIU_NN_SVC_TIME, 0, c->seq++, &zero, 1);
     c->host_seq += 1;   /* and the time answer once */
 }
 
@@ -225,49 +329,53 @@ static calculator build_tunnel_up(void) {
     return c;
 }
 
-/* The whole conversation, in the order session.c asks for it.  Tunnelled, the
- * NavNet bring-up comes first and every host frame gets a Stream ack; raw, the
- * same frames follow each other directly.  `ping_and_close` queues the answers
- * to what a caller does after a successful open, so a test that wants the wire
- * to go quiet there can leave them out. */
-static calculator build_script(bool tunnel, bool ping_and_close) {
+/* A CX II's whole conversation.  The tunnel first, then the two Link frames the
+ * host is answered for: the assignment, which is not preceded by any address
+ * request, and the echo round trip.  No Link control frames either way.
+ * `ping_and_close` queues the answers to what a caller does after a successful
+ * open, so a test that wants the wire to go quiet there can leave them out. */
+static calculator build_cx2(bool ping_and_close) {
+    calculator c = build_tunnel_up();
+
+    calc_ack_next(&c);                              /* the host assigns 0x6401 */
+    calc_ack_next(&c);                              /* the host sends the echo probe */
+    calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
+               ECHO_PROBE, sizeof ECHO_PROBE);
+
+    if (!ping_and_close) return c;
+
+    calc_ack_next(&c);                              /* the ping probe */
+    calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
+               PING_PROBE, sizeof PING_PROBE);
+    calc_ack_next(&c);                              /* and the closing disconnect */
+    return c;
+}
+
+/* A classic calculator's whole conversation, raw on the wire: it asks for an
+ * address, logs in, drops the login service again, and answers the echo at the
+ * Link layer the way an OS before the CX II does. */
+static calculator build_classic(void) {
     uint8_t echo_sid[2];
     calculator c;
 
     memset(&c, 0, sizeof c);
-    c.tunnel = tunnel;
+    c.tunnel = false;
     tiu_wr16be(echo_sid, SID_ECHO);
 
-    if (tunnel) calc_tunnel_up(&c);
-
-    /* The classic bring-up, unchanged inside the tunnel. */
     calc_frame(&c, 0, 0, SID_ADDR, SID_ADDR, 0, 1, NULL, 0);
-    if (tunnel) calc_ack_next(&c);          /* the host assigns 0x6401 */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_DEV, SID_LOGIN, 0, 1,
                LOGIN_CALL, sizeof LOGIN_CALL);
-    if (tunnel) calc_ack_next(&c);          /* the host refuses the login */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_DROP, SID_LOGIN, 0, 1,
                LOGIN_DROP, sizeof LOGIN_DROP);
-    if (tunnel) calc_ack_next(&c);          /* the host acks the dropped service */
-    if (tunnel) calc_ack_next(&c);          /* and sends the echo probe */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ACK, HOST_SID_1, 0x0A, 1,
-               echo_sid, sizeof echo_sid);
+               echo_sid, sizeof echo_sid);          /* link ack of the echo probe */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
                ECHO_PROBE, sizeof ECHO_PROBE);
-    if (tunnel) calc_ack_next(&c);          /* the host acks the echo reply */
-    if (!ping_and_close) return c;
 
-    /* A ping on the link the handshake just opened: the tunnel has to carry a
-     * real exchange, not only the bring-up. */
-    if (tunnel) calc_ack_next(&c);          /* the ping probe */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ACK, HOST_SID_1, 0x0A, 2,
-               echo_sid, sizeof echo_sid);
+               echo_sid, sizeof echo_sid);          /* link ack of the ping probe */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
                PING_PROBE, sizeof PING_PROBE);
-    if (tunnel) calc_ack_next(&c);          /* the host acks the ping reply */
-
-    /* And the service disconnect tiu_session_close writes. */
-    if (tunnel) calc_ack_next(&c);
     return c;
 }
 
@@ -323,24 +431,28 @@ static size_t tunnel_msgs(const tiu_buf *log, wire_msg *v, size_t cap) {
     return n;
 }
 
-/* Walks the write log as raw Link frames.  *off is left at the first byte that
- * is not part of one, so the caller can insist on full coverage. */
-static size_t link_frames(const tiu_buf *log, size_t *off) {
-    size_t n = 0;
+/* Decodes one Link frame at the front of a buffer. */
+static int frame_of(const uint8_t *p, size_t n, wire_frame *f) {
+    size_t dlen = 0;
 
-    *off = 0;
-    while (*off < log->len) {
-        tiu_link_hdr h;
-        size_t dlen = 0, size;
+    memset(f, 0, sizeof *f);
+    if (tiu_link_decode(p, n, &f->hd, &f->data, &dlen) != TIU_OK) return 0;
+    f->len = dlen;
+    return 1;
+}
 
-        if (tiu_link_decode(log->data + *off, log->len - *off, &h, NULL, &dlen) != TIU_OK)
-            break;
-        size = tiu_link_frame_size(dlen);
-        if (size == 0 || *off + size > log->len) break;
-        *off += size;
-        n++;
-    }
-    return n;
+/* Walks the write log as raw Link frames.  Returns 0 at the end of the log and
+ * at the first byte that does not start a frame, so the caller can insist on
+ * full coverage. */
+static int link_next(const tiu_buf *log, size_t *off, wire_frame *f) {
+    size_t size;
+
+    if (*off >= log->len) return 0;
+    if (!frame_of(log->data + *off, log->len - *off, f)) return 0;
+    size = tiu_link_frame_size(f->len);
+    if (size == 0 || *off + size > log->len) return 0;
+    *off += size;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -351,11 +463,11 @@ static void test_cx2_session(void) {
     tiu_session *s = NULL;
     const tiu_buf *log;
     wire_msg v[MSG_MAX];
-    size_t n, i, streamed = 0, expect_seq = 3;
+    size_t n, i, streamed = 0, acked = 0, expect_seq = 4;
 
     use_mock();
     tiu_mock_set_pid(PID_CX2);
-    c = build_script(true, true);
+    c = build_cx2(true);
 
     /* The assertion this file exists for: with the mock reporting 0xE022 the
      * session has to bring the tunnel up and then finish the classic handshake
@@ -376,66 +488,91 @@ static void test_cx2_session(void) {
     tiu_session_close(s);
     log = tiu_mock_sent();
 
-    /* Eight host messages needed an ack, and the calculator queued one each. */
-    CHECK(c.acks == 8);
+    /* One Stream ack per Stream message the host sent: four, no more. */
+    CHECK(c.acks == 4);
 
-    /* Every byte on the wire is a NavNet message, and nothing is left over:
-       two address answers, the time answer, then one Stream message for each
-       of the eight Link frames the host sent. */
+    /* Every byte on the wire is a NavNet message, and nothing is left over. */
     n = tunnel_msgs(log, v, MSG_MAX);
-    CHECK(n == 11);
-    if (n != 11) return;
+    /* Two address answers, the ack and the answer to the unknown-service
+       question, the time answer, then one Stream message for each of the four
+       Link frames the host sends. */
+    CHECK(n == 9);
+    if (n != 9) return;
 
-    /* The tunnel really was brought up: two address answers of 0x80, then the
-     * 29-byte time reply. */
+    /* The tunnel really was brought up: the address answer goes out twice, on
+     * numbers 0 and 1, with 0x80 in both. */
     CHECK(v[0].h.service == TIU_NN_SVC_ADDR);
     CHECK(v[0].h.length == TIU_NN_HDR + 1);
+    CHECK(v[0].h.seqno == 0);
     CHECK(v[0].plen == 1 && v[0].pl[0] == 0x80);
     CHECK(v[1].h.service == TIU_NN_SVC_ADDR);
+    CHECK(v[1].h.seqno == 1);
     CHECK(v[1].plen == 1 && v[1].pl[0] == 0x80);
-    CHECK(v[2].h.service == TIU_NN_SVC_TIME);
-    CHECK(v[2].h.length == 29);
-    CHECK(v[2].plen == 17 && v[2].pl[0] == 0x80);
 
-    /* And every message after it carries one whole Link frame, acking the
-     * number the host allocated in the order it allocated them. */
+    /* The unknown-service question wanted an ack, which echoes its number and
+     * takes none of its own; the answer is therefore number 2. */
+    CHECK(v[2].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK));
+    CHECK(v[2].h.seqno == 1);
+    CHECK(v[2].plen == 0);
+    CHECK(v[3].h.service == TIU_NN_SVC_UNKNOWN);
+    CHECK(v[3].h.seqno == 2);
+    CHECK(v[3].plen == 2 && v[3].pl[0] == 0x81 && v[3].pl[1] == 0x03);
+
+    /* And the 29-byte time reply, which is the last step of the calculator's
+     * own bring-up. */
+    CHECK(v[4].h.service == TIU_NN_SVC_TIME);
+    CHECK(v[4].h.length == 29);
+    CHECK(v[4].h.seqno == 3);
+    CHECK(v[4].plen == 17 && v[4].pl[0] == 0x80);
+
+    /* Replies come from 0xFE and go to the calculator; the one ack the host
+     * sends copies the broadcast question's addresses, swapped. */
     for (i = 0; i < n; i++) {
+        if (v[i].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK)) {
+            acked++;
+            CHECK(v[i].h.src == TIU_NN_ADDR_ALL);
+            CHECK(v[i].h.dest == TIU_NN_ADDR_ALL);
+            CHECK(v[i].h.req_ack == 0);
+            continue;
+        }
         CHECK(v[i].h.src == TIU_NN_ADDR_HOST);
         CHECK(v[i].h.dest == TIU_NN_ADDR_CALC);
         if (v[i].h.service != TIU_NN_SVC_STREAM) {
             CHECK(v[i].h.req_ack == 0);
             continue;
         }
+        /* Every Stream message carries one whole Link frame and asks the
+         * calculator to confirm it, on numbers 4, 5, 6 and 7 in order. */
         streamed++;
-        CHECK(v[i].h.req_ack == 0x01);   /* the calculator has to confirm the frame */
+        CHECK(v[i].h.req_ack == 0x01);
         CHECK(v[i].h.seqno == expect_seq);
         expect_seq++;
-        CHECK(v[i].plen >= (size_t)TIU_LINK_HDR);
-        CHECK(tiu_link_validate(v[i].pl, v[i].plen) == TIU_OK);
-        if (tiu_buf_append(&g_tunnel_frames, v[i].pl, v[i].plen) != TIU_OK) {
-            checks++;
-            fails++;
-            printf("FAIL: cannot keep the tunnelled frames: %s\n", tiu_error_str());
+        if (streamed <= CX2_FRAMES) {
+            wire_frame f;
+            CHECK(frame_of(v[i].pl, v[i].plen, &f));
+            CHECK_FRAME(&f, &CX2_WIRE[streamed - 1]);
         }
     }
-    CHECK(streamed == 8);
+    CHECK(acked == 1);
+    CHECK(streamed == CX2_FRAMES);
 
     tiu_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. The classic path still opens on the same bytes, unframed.         */
+/* 2. The classic path still opens, on raw frames and control frames.    */
 
 static void test_classic_session(void) {
     calculator c;
     tiu_session *s = NULL;
     const tiu_buf *log;
-    size_t off = 0, frames;
+    size_t off = 0, i;
+    wire_frame f;
 
     /* No tiu_mock_set_pid here on purpose: tiu_mock_reset has to put the
      * identity back to 0xE012, or tests would inherit each other's model. */
     use_mock();
-    c = build_script(false, true);
+    c = build_classic();
 
     if (tiu_session_open(&s) != TIU_OK) {
         checks++;
@@ -445,21 +582,20 @@ static void test_classic_session(void) {
         tiu_mock_reset();
         return;
     }
-    CHECK(c.acks == 0);            /* a classic wire has no acks to send */
+    CHECK(c.acks == 0);            /* a classic wire has no tunnel acks to send */
     CHECK(tiu_session_ping(s) == TIU_OK);
     tiu_session_close(s);
     log = tiu_mock_sent();
 
-    /* The log is raw Link framing end to end: eight frames, nothing between
-     * them and no NavNet header in front. */
-    frames = link_frames(log, &off);
-    CHECK(frames == 8);
-    CHECK(off == log->len);
-
-    /* And the same bytes the tunnel carried, in the same order: the branch
-     * changes the byte layer only, never the frames. */
-    CHECK(g_tunnel_frames.len > 0);
-    CHECK_BYTES(log->data, log->len, g_tunnel_frames.data, g_tunnel_frames.len);
+    /* Raw Link framing end to end, frame for frame what a classic calculator
+     * expects: assignment, refused login, login service dropped, the echo round
+     * trip with its acknowledgements, then the disconnect. */
+    for (i = 0; i < CLASSIC_FRAMES; i++) {
+        CHECK(link_next(log, &off, &f));
+        CHECK_FRAME(&f, &CLASSIC_WIRE[i]);
+    }
+    CHECK(!link_next(log, &off, &f));     /* nothing was sent after the disconnect */
+    CHECK(off == log->len);              /* and no byte of the log was skipped */
 
     tiu_mock_reset();
 }
@@ -475,12 +611,15 @@ static void test_unframed_link_is_rejected(void) {
 
     use_mock();
     tiu_mock_set_pid(PID_CX2);
-    (void)build_script(false, true);   /* the frames, with no tunnel around them */
+    (void)build_classic();         /* the frames, with no tunnel around them */
 
     CHECK(tiu_session_open(&s) != TIU_OK);
     CHECK(s == NULL);
-    CHECK(strstr(tiu_error_str(), "cx2:") != NULL);
-    CHECK(tiu_mock_sent()->len == 0);   /* nothing was worth answering */
+    /* The refusal is the tunnel's, not a transport that never opened: the
+       session opened the transport, released it again, and never got as far as
+       writing a Link frame for the calculator to ignore. */
+    CHECK(tiu_mock_closes() == 1);
+    CHECK(tiu_mock_sent()->len == 0);
 
     tiu_mock_reset();
 }
@@ -497,7 +636,7 @@ static void test_broken_wire_is_not_idle(void) {
     use_mock();
     tiu_mock_set_pid(PID_CX2);
     /* The bring-up only: nothing is queued to answer what follows the open. */
-    c = build_script(true, false);
+    c = build_cx2(false);
 
     if (tiu_session_open(&s) != TIU_OK) {
         checks++;
@@ -531,6 +670,7 @@ static void test_failed_handshake_releases_everything(void) {
     tiu_session *s = NULL;
     const tiu_buf *log;
     wire_msg v[MSG_MAX];
+    wire_frame f;
     size_t n;
 
     use_mock();
@@ -545,21 +685,21 @@ static void test_failed_handshake_releases_everything(void) {
        tunnel structs is invisible from here; a double close is not. */
     CHECK(tiu_mock_closes() == 1);
 
-    /* The tunnel really was live when the handshake gave up: three handshake
-       replies, then the Link address assignment as a Stream message that no
-       calculator ever acked. */
+    /* The tunnel really was live when the handshake gave up: the four handshake
+       replies, then the assignment as a Stream message nobody ever acked. */
     log = tiu_mock_sent();
     n = tunnel_msgs(log, v, MSG_MAX);
-    CHECK(n == 4);
-    if (n == 4) {
+    CHECK(n == 6);
+    if (n == 6) {
         CHECK(v[0].h.service == TIU_NN_SVC_ADDR);
         CHECK(v[1].h.service == TIU_NN_SVC_ADDR);
-        CHECK(v[2].h.service == TIU_NN_SVC_TIME);
-        CHECK(v[3].h.service == TIU_NN_SVC_STREAM);
-        CHECK(v[3].h.seqno == 3);                  /* after those three replies */
-        CHECK(v[3].plen == (size_t)TIU_LINK_HDR + 4);
-        CHECK(tiu_link_validate(v[3].pl, v[3].plen) == TIU_OK);
-        CHECK(tiu_rd16be(v[3].pl + 8) == SID_ADDR); /* dst_sid of the assignment */
+        CHECK(v[2].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK));
+        CHECK(v[3].h.service == TIU_NN_SVC_UNKNOWN);
+        CHECK(v[4].h.service == TIU_NN_SVC_TIME);
+        CHECK(v[5].h.service == TIU_NN_SVC_STREAM);
+        CHECK(v[5].h.seqno == 4);                  /* after those four replies */
+        CHECK(frame_of(v[5].pl, v[5].plen, &f));
+        CHECK_FRAME(&f, &CX2_WIRE[0]);             /* the assignment, and nothing else */
     }
 
     tiu_mock_reset();
@@ -567,13 +707,11 @@ static void test_failed_handshake_releases_everything(void) {
 
 /* ------------------------------------------------------------------ */
 int main(void) {
-    tiu_buf_init(&g_tunnel_frames);
     test_cx2_session();
     test_classic_session();
     test_unframed_link_is_rejected();
     test_broken_wire_is_not_idle();
     test_failed_handshake_releases_everything();
-    tiu_buf_free(&g_tunnel_frames);
 
     printf("%s: %d checks, %d failures\n", fails ? "FAILED" : "ok", checks, fails);
     return fails ? 1 : 0;

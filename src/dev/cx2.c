@@ -29,6 +29,8 @@
 #include <stdbool.h>
 #include <string.h>
 #include <time.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include "common/alloc.h"
 #include "common/endian.h"
@@ -57,6 +59,29 @@
 
 /* Largest message on the wire: a full header plus a full payload. */
 #define CX2_MSG_MAX ((size_t)TIU_NN_HDR + (size_t)TIU_NN_MAX_PAYLOAD)
+
+/* Wire tracing for hardware bring-up: TIU_TRACE=1 in the environment prints
+ * every message in both directions to stderr.  A protocol that can only be
+ * checked against a real calculator is worth being able to watch. */
+static int tracing(void) {
+    static int on = -1;
+
+    if (on < 0) on = getenv("TIU_TRACE") != NULL;
+    return on;
+}
+
+static void trace_msg(const char *dir, const tiu_nn_hdr *h, const uint8_t *pl, size_t n) {
+    size_t i;
+
+    if (!tracing()) return;
+    fprintf(stderr, "%s svc=%02x %02x->%02x req=%02x seq=%u len=%zu ", dir,
+            (unsigned)h->service, (unsigned)h->src, (unsigned)h->dest,
+            (unsigned)h->req_ack, (unsigned)h->seqno, n);
+    for (i = 0; i < n && i < 24; i++) fprintf(stderr, "%02x", pl[i]);
+    if (n > 24) fputs("..", stderr);
+    fputc('\n', stderr);
+}
+
 
 /* What the calculator asks for, and the only byte an address question may
  * carry. */
@@ -183,6 +208,7 @@ static int send_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size_t
                       n, (unsigned)h->service);
         return TIU_E_FORMAT;
     }
+    trace_msg("TX", h, payload, n);
     rc = write_all(c, c->tx, total);
     if (rc != TIU_OK) return rc;
     c->seq++;
@@ -210,6 +236,7 @@ static int dispatch(tiu_cx2 *c, const tiu_nn_hdr *h, const uint8_t *pl, size_t n
                     cx2_evt *ev) {
     int rc;
 
+    trace_msg("RX", h, pl, n);
     ev->kind = CX2_EV_NONE;
     ev->service = 0;
     ev->seqno = 0;

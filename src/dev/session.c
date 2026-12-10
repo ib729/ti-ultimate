@@ -249,6 +249,12 @@ static int sk_frame_write(tiu_session *s, uint16_t src_sid, uint16_t dst_sid,
    carry its destination SID in the two-byte payload. */
 static int sk_reply(tiu_session *s, uint16_t src_sid, const sk_packet *in) {
     uint8_t payload[2];
+
+    /* A CX II tunnel has already acknowledged these bytes at the transport
+       layer, and its Link layer sends no control frames of its own: answering
+       one provokes the calculator into refusing the answer, and the two sides
+       then exchange NACKs until the traffic guard trips. */
+    if (s->cx2) return TIU_OK;
     tiu_wr16be(payload, in->hd.dst_sid);
     return sk_frame_write(s, src_sid, in->hd.src_sid, TIU_ACK_FLAG, in->hd.seq,
                           payload, sizeof payload);
@@ -280,6 +286,13 @@ static int sk_send(tiu_session *s, const void *data, size_t n) {
 
     rc = sk_frame_write(s, s->host_sid, s->dev_sid, 0, s->seq, data, n);
     if (rc) return rc;
+    /* The same reason applies to waiting: a CX II does not acknowledge payload
+       packets at the Link layer because the Stream message carrying one was
+       already acknowledged, so the next frame off the wire is the answer. */
+    if (s->cx2) {
+        if (++s->seq == 0) s->seq = 1;
+        return TIU_OK;
+    }
     for (guard = 0; guard < TIU_TRAFFIC_MAX; guard++) {
         sk_packet f;
         rc = sk_frame(s, &f, NULL);
@@ -446,6 +459,16 @@ static int sk_handshake(tiu_session *s) {
     static const uint8_t probe[] = { 0x00, 'r', 'e', 'a', 'd', 'y', 0x00 };
     bool login = false;
     int rc;
+
+    /* A CX II has already been through discovery inside the tunnel, so it never
+       sends a Link-level address request, and its OS no longer logs in.  Making
+       it wait for either one costs seconds of silence per poll and then fails:
+       assign the address it already has and prove the link with the echo. */
+    if (s->cx2) {
+        rc = sk_assign(s);
+        if (rc) return rc;
+        return sk_echo_probe(s, probe, sizeof probe);
+    }
 
     rc = sk_wait_address(s);
     if (rc) return rc;
