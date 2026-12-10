@@ -122,6 +122,7 @@ typedef struct {
 typedef struct {
     tiu_buf *b;
     int rc;
+    size_t cap; /* 0 means unbounded; else hard output ceiling */
 } tixc_out;
 
 static int tixc_error(const char *fmt, ...) {
@@ -135,14 +136,19 @@ static int tixc_error(const char *fmt, ...) {
 }
 
 static void out_raw(tixc_out *o, const void *p, size_t n) {
-    if (o->rc == TIU_OK) o->rc = tiu_buf_append(o->b, p, n);
+    if (o->rc != TIU_OK) return;
+    if (o->cap && o->b->len + n > o->cap) {
+        o->rc = tixc_error("tixc: expansion exceeds the %zu byte ceiling", o->cap);
+        return;
+    }
+    o->rc = tiu_buf_append(o->b, p, n);
 }
 
 static void out_lit(tixc_out *o, const char *s) { out_raw(o, s, strlen(s)); }
 
 static void out_u8(tixc_out *o, unsigned v) {
     uint8_t c = (uint8_t)v;
-    if (o->rc == TIU_OK) o->rc = tiu_buf_put8(o->b, c);
+    out_raw(o, &c, 1);
 }
 
 static void out_utf8(tixc_out *o, unsigned cp) {
@@ -396,6 +402,10 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
     tiu_buf_init(&x);
     o.b = &x;
     o.rc = TIU_OK;
+    /* A 2-byte dictionary reference re-emits a name of the input's choosing,
+       so expansion is not linear in a hostile stream. 16x plus slack is far
+       above any real document and still bounds a bomb. */
+    o.cap = n > (SIZE_MAX - 65536) / 16 ? 0 : 16 * n + 65536;
     text_reset(&tx);
 
     rc = parse_header(d, n, &pos, &ver_at, &ver_len);
@@ -895,6 +905,10 @@ int tiu_tixc_encode(const void *xml, size_t n, tiu_buf *out) {
     tiu_buf_init(&x);
     o.b = &x;
     o.rc = TIU_OK;
+    /* A 2-byte dictionary reference re-emits a name of the input's choosing,
+       so expansion is not linear in a hostile stream. 16x plus slack is far
+       above any real document and still bounds a bomb. */
+    o.cap = n > (SIZE_MAX - 65536) / 16 ? 0 : 16 * n + 65536;
 
     rc = parse_decl(s, n, &pos, &ver_at, &ver_len);
     if (rc != TIU_OK) goto done;

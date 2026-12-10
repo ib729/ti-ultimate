@@ -122,7 +122,14 @@ void tiu_m13_xor(uint8_t *data, size_t len, const tiu_m13_header *h) {
     uint8_t ks[8];
     size_t off;
 
-    if (!data || !h || len == 0 || h->block_size == 0) return;
+    if (!data || !h) return;
+    if (len == 0) return;
+    if (h->block_size == 0) {
+        /* Silently doing nothing here would write cleartext and call it
+           encrypted. Say so. */
+        tiu_error_set(TIU_E_FORMAT, "method 13: header declares a zero block size");
+        return;
+    }
     tiu_des_expand_keymat(h->keymat, key24);
     for (off = 0; off < len; off += 8) {
         size_t n = len - off < 8 ? len - off : 8;
@@ -155,7 +162,7 @@ int tiu_m13_decode(const void *entry, size_t size, tiu_buf *plain) {
     if (!body) return TIU_E_IO;
     memcpy(body, (const uint8_t *)entry + TIU_M13_HDR, blen);
     tiu_m13_xor(body, blen, &h);
-    rc = tiu_inflate(body, blen, 0, plain);
+    rc = tiu_inflate(body, blen, TIU_M13_MAX_PLAIN, plain);
     tiu_free(body);
     if (rc != TIU_OK) {
         tiu_buf_free(plain);

@@ -6,6 +6,11 @@
 
 #define TIU_M13_HDR 40
 
+/* Ceiling on the expanded payload. A deflate bomb inside a hostile container
+   otherwise turns a one megabyte file into a gigabyte of RSS. Real documents
+   are kilobytes; this is three orders of magnitude above them. */
+#define TIU_M13_MAX_PLAIN (64u * 1024u * 1024u)
+
 typedef struct {
     uint8_t  magic[8];
     uint32_t block_size;
