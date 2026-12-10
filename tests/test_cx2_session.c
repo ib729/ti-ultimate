@@ -13,9 +13,11 @@
  * Link, inside the tunnel.  The CX II was already discovered in the tunnel, so
  * it never sends a Link address request and never logs in: the host assigns the
  * address it already has and proves the link with the echo probe, which the
- * device answers with the same payload.  Neither side sends a Link ACK or NACK
- * - the Stream ack has already confirmed delivery, and answering a control
- * frame only provokes the calculator into refusing the answer.
+ * device answers with the same payload.  The device sends no control frames of
+ * its own, and the host acks every payload frame it receives: without those
+ * acks a screenshot transfer stalls after one chunk.  NACKs stay suppressed,
+ * because sending one provokes the calculator into refusing the answer and the
+ * two sides then exchange NACKs until the traffic guard trips.
  *
  * The classic wire (0xE012) is untouched by all of that and still runs the whole
  * sequence: address request, assignment, refused login, dropped login service,
@@ -29,8 +31,11 @@
  *   - a host Stream message wants an ack (req_ack bit 0); the calculator's own
  *     messages want none, except the unknown-service question.
  *   - a Stream payload is one whole Link frame, framed exactly as it would be on
- *     a classic wire; only the set of frames differs, since the tunnel carries
- *     data frames and nothing else.
+ *     a classic wire.
+ *   - a Link ack echoes the sequence number of the frame it answers, points at
+ *     that frame's source service id, carries the acknowledged destination
+ *     service id as a two-byte payload and sets the 0x0A ack byte.  It rides in
+ *     a Stream message of its own, so it spends a NavNet number but no Link one.
  *   - a Link control frame's payload is the destination SID of the packet it
  *     answers, big-endian.
  *
@@ -178,12 +183,17 @@ static const frame_expect CLASSIC_WIRE[] = {
     { SID_DROP,   SID_ECHO, 0x00, 3, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
 };
 
-/* The CX II conversation: data frames only.  No address request is answered
- * here, no login is refused, and nothing carries the 0x0A ack byte. */
+/* The CX II conversation: the two Link frames the host sends, each followed by
+ * its acknowledgement of the answer that frame earned, then the disconnect.  No
+ * address request is answered here and no login is refused; the 0x0A ack byte
+ * appears on the two acknowledgements and nowhere else, and both of those echo
+ * the device's own frame sequence number, which is 1. */
 static const frame_expect CX2_WIRE[] = {
     { SID_ADDR,   SID_ADDR, 0x00, 1, ASSIGN_PAYLOAD, sizeof ASSIGN_PAYLOAD },
     { HOST_SID_1, SID_ECHO, 0x00, 1, ECHO_PROBE,     sizeof ECHO_PROBE },
+    { SID_ACK,    SID_ECHO, 0x0A, 1, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
     { HOST_SID_1, SID_ECHO, 0x00, 2, PING_PROBE,     sizeof PING_PROBE },
+    { SID_ACK,    SID_ECHO, 0x0A, 1, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
     { SID_DROP,   SID_ECHO, 0x00, 3, ECHO_HOST_SID,  sizeof ECHO_HOST_SID },
 };
 
@@ -341,12 +351,14 @@ static calculator build_cx2(bool ping_and_close) {
     calc_ack_next(&c);                              /* the host sends the echo probe */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
                ECHO_PROBE, sizeof ECHO_PROBE);
+    calc_ack_next(&c);                              /* the host acks the echo reply */
 
     if (!ping_and_close) return c;
 
     calc_ack_next(&c);                              /* the ping probe */
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
                PING_PROBE, sizeof PING_PROBE);
+    calc_ack_next(&c);                              /* the host acks the ping reply */
     calc_ack_next(&c);                              /* and the closing disconnect */
     return c;
 }
@@ -488,16 +500,18 @@ static void test_cx2_session(void) {
     tiu_session_close(s);
     log = tiu_mock_sent();
 
-    /* One Stream ack per Stream message the host sent: four, no more. */
-    CHECK(c.acks == 4);
+    /* One Stream ack per Stream message the host sent: six, no more. */
+    CHECK(c.acks == 6);
 
     /* Every byte on the wire is a NavNet message, and nothing is left over. */
     n = tunnel_msgs(log, v, MSG_MAX);
     /* Two address answers, the ack and the answer to the unknown-service
-       question, the time answer, then one Stream message for each of the four
-       Link frames the host sends. */
-    CHECK(n == 9);
-    if (n != 9) return;
+       question, the time answer, then one Stream message for each of the six
+       Link frames the host sends: the assignment, the echo probe, the ack of
+       the echo reply, the ping probe, the ack of the ping reply, the
+       disconnect. */
+    CHECK(n == 11);
+    if (n != 11) return;
 
     /* The tunnel really was brought up: the address answer goes out twice, on
      * numbers 0 and 1, with 0x80 in both. */
@@ -542,7 +556,7 @@ static void test_cx2_session(void) {
             continue;
         }
         /* Every Stream message carries one whole Link frame and asks the
-         * calculator to confirm it, on numbers 4, 5, 6 and 7 in order. */
+         * calculator to confirm it, on numbers 4 to 9 in order. */
         streamed++;
         CHECK(v[i].h.req_ack == 0x01);
         CHECK(v[i].h.seqno == expect_seq);

@@ -256,7 +256,7 @@ static int sk_reply(tiu_session *s, uint16_t src_sid, const sk_packet *in) {
        layer, and its Link layer sends no control frames of its own: answering
        one provokes the calculator into refusing the answer, and the two sides
        then exchange NACKs until the traffic guard trips. */
-    if (s->cx2) return TIU_OK;
+    if (s->cx2 && src_sid == TIU_SID_NACK) return TIU_OK;
     tiu_wr16be(payload, in->hd.dst_sid);
     return sk_frame_write(s, src_sid, in->hd.src_sid, TIU_ACK_FLAG, in->hd.seq,
                           payload, sizeof payload);
