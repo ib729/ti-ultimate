@@ -7,6 +7,9 @@
  * proves the link carries data.  Skipping the middle steps leaves a link that
  * answers twice and then wedges the calculator.
  *
+ * A CX II carries the same frames inside a NavNet SE tunnel, so only the byte
+ * layer below the framing differs: everything here runs on either wire.
+ *
  * Wire facts used here (from the public USB protocol notes and both reference
  * implementations, see .scan/):
  *   - 16-byte big-endian frame header, magic 0x54FD, header checksum over the
@@ -24,6 +27,7 @@
 #include "common/alloc.h"
 #include "common/endian.h"
 #include "common/err.h"
+#include "dev/cx2.h"
 #include "dev/link.h"
 #include "dev/transport.h"
 #include <string.h>
@@ -40,6 +44,9 @@
 
 #define TIU_HOST_ADDR 0x6400
 #define TIU_DEV_ADDR  0x6401
+
+/* USB product id of the one model that tunnels its Link frames. */
+#define TIU_PID_CX2 0xE022
 
 #define TIU_ACK_FLAG 0x0A
 
@@ -65,6 +72,8 @@ struct tiu_session {
     uint16_t  dev_sid;    /* device service id in use, 0 when none */
     uint16_t  next_sid;
     uint8_t   seq;        /* next outgoing sequence number, never 0 */
+    int       cx2;        /* the bytes below the frame ride a NavNet SE tunnel */
+    tiu_cx2  *nn;         /* that tunnel, NULL on a classic link */
     uint8_t   raw[TIU_FRAME_MAX];
 };
 
@@ -85,6 +94,25 @@ static void copy_field(char *dst, size_t cap, const uint8_t *src, size_t n) {
     dst[i] = '\0';
 }
 
+/* The two byte-level primitives every frame goes through.  On a CX II the
+   transport bytes are tunnelled, so the call lands in the NavNet SE layer
+   instead; both keep the transport contract, idle reads included. */
+static int wire_read(tiu_session *s, void *dst, size_t n, size_t *got) {
+    if (s->cx2) return tiu_cx2_read(s->nn, dst, n, got);
+    return s->ops->read(s->ctx, dst, n, got);
+}
+
+static int wire_write(tiu_session *s, const void *src, size_t n, size_t *done) {
+    int rc;
+
+    if (!s->cx2) return s->ops->write(s->ctx, src, n, done);
+    /* A tunnelled write carries the whole buffer in one message or fails. */
+    rc = tiu_cx2_write(s->nn, src, n);
+    if (rc != 0) return rc;
+    *done = n;
+    return TIU_OK;
+}
+
 /* Reads exactly n bytes.  *idle is set only when the transport had nothing at
    all to give; a stall halfway through is a broken link, not an idle one. */
 static int sk_read_exact(tiu_session *s, void *dst, size_t n, bool *idle) {
@@ -93,7 +121,7 @@ static int sk_read_exact(tiu_session *s, void *dst, size_t n, bool *idle) {
     *idle = false;
     while (done < n) {
         size_t got = 0;
-        int rc = s->ops->read(s->ctx, p + done, n - done, &got);
+        int rc = wire_read(s, p + done, n - done, &got);
         if (rc != 0 || got == 0) {
             if (done == 0) {
                 *idle = true;
@@ -205,7 +233,7 @@ static int sk_frame_write(tiu_session *s, uint16_t src_sid, uint16_t dst_sid,
     }
     while (off < len) {
         size_t done = 0;
-        int rc = s->ops->write(s->ctx, frame + off, len - off, &done);
+        int rc = wire_write(s, frame + off, len - off, &done);
         if (rc != 0 || done == 0) {
             tiu_error_set(TIU_E_DEVICE, "link: cannot write to the device");
             return TIU_E_DEVICE;
@@ -439,8 +467,40 @@ static int sk_handshake(tiu_session *s) {
     return sk_echo_probe(s, probe, sizeof probe);
 }
 
+/* A CX II speaks NavNet SE under its Link frames, so the tunnel has to answer
+   before the classic handshake can run over it.  Any other product, or a
+   transport that cannot name one, keeps the classic wire. */
+static int sk_cx2_up(tiu_session *s) {
+    uint16_t vid = 0, pid = 0;
+
+    if (!s->ops->ids) return TIU_OK;
+    if (s->ops->ids(s->ctx, &vid, &pid) != 0) {
+        /* No identity means no evidence of a CX II. */
+        tiu_error_clear();
+        return TIU_OK;
+    }
+    if (pid != TIU_PID_CX2) return TIU_OK;
+    if (tiu_cx2_open(&s->nn, s->ops, s->ctx) != 0) {
+        s->nn = NULL;
+        tiu_error_set(TIU_E_DEVICE, "cx ii: cannot open the navnet tunnel");
+        return TIU_E_DEVICE;
+    }
+    if (tiu_cx2_ready(s->nn) != 0) {
+        tiu_cx2_close(s->nn);
+        s->nn = NULL;
+        tiu_error_set(TIU_E_DEVICE, "cx ii: navnet bring-up did not complete");
+        return TIU_E_DEVICE;
+    }
+    s->cx2 = 1;
+    return TIU_OK;
+}
+
 static void sk_free(tiu_session *s) {
     if (!s) return;
+    if (s->nn) {
+        tiu_cx2_close(s->nn);
+        s->nn = NULL;
+    }
     if (s->ops && s->ops->close && s->ctx) s->ops->close(s->ctx);
     tiu_free(s);
 }
@@ -472,11 +532,18 @@ int tiu_session_open(tiu_session **out) {
     s->dev_addr = TIU_DEV_ADDR;
     s->next_sid = TIU_SID_FIRST;
     s->seq = 1;
+    s->cx2 = 0;
+    s->nn = NULL;
     rc = ops->open(&s->ctx);
     if (rc != 0) {
         tiu_error_set(TIU_E_DEVICE, "cannot open the %s transport", ops->name ? ops->name : "link");
         tiu_free(s);
         return TIU_E_DEVICE;
+    }
+    rc = sk_cx2_up(s);
+    if (rc) {
+        sk_free(s);
+        return rc;
     }
     rc = sk_handshake(s);
     if (rc) {

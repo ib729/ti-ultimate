@@ -20,7 +20,8 @@
 /* USB identity: Texas Instruments vendor ID, and the product ID that splits the
    two protocol families. A pre-CX-II unit (classic Link) is 0xE012; a CX II /
    CX II-T (NavNet SE underneath) enumerates as 0xE022. Nothing else tells them
-   apart before the first byte is exchanged. */
+   apart before the first byte is exchanged, so both are opened here and the
+   session layer decides which wire runs on top of the bytes. */
 #define TIU_USB_VID         0x0451
 #define TIU_USB_PID_CLASSIC 0xE012
 #define TIU_USB_PID_CX2     0xE022
@@ -131,7 +132,6 @@ static int usb_open_matching(tiu_usb_dev *h) {
     ssize_t i;
     int denied = 0;
     int opened = 0;
-    int cx2_seen = 0;
 
     count = libusb_get_device_list(h->lctx, &list);
     if (count < 0) {
@@ -148,14 +148,7 @@ static int usb_open_matching(tiu_usb_dev *h) {
         if (dd.idVendor != TIU_USB_VID) {
             continue;
         }
-        if (dd.idProduct == TIU_USB_PID_CX2) {
-            /* A CX II wraps every Link packet in NavNet SE, which is not
-               implemented here. Say so, rather than open it and let the
-               handshake time out with a message that blames the cable. */
-            cx2_seen = 1;
-            continue;
-        }
-        if (dd.idProduct != TIU_USB_PID_CLASSIC) {
+        if (dd.idProduct != TIU_USB_PID_CLASSIC && dd.idProduct != TIU_USB_PID_CX2) {
             continue;
         }
         rc = libusb_open(list[i], &dev);
@@ -174,10 +167,6 @@ static int usb_open_matching(tiu_usb_dev *h) {
         if (denied > 0) {
             tiu_error_set(TIU_E_DEVICE,
                           "TI-Nspire is attached but cannot be opened (permissions, or in use)");
-        } else if (cx2_seen) {
-            tiu_error_set(TIU_E_DEVICE,
-                          "a TI-Nspire CX II is attached; this build speaks the classic "
-                          "protocol only and cannot drive a CX II yet");
         } else {
             tiu_error_set(TIU_E_DEVICE, "no TI-Nspire found (USB 0451:e012 or 0451:e022)");
         }

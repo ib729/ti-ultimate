@@ -23,4 +23,7 @@ const tiu_transport_ops *tiu_transport_active(void);
 void tiu_mock_reset(void);
 int  tiu_mock_queue_response(const void *bytes, size_t n);
 const tiu_buf *tiu_mock_sent(void);
+/* Product id the mock reports: 0xE012 (classic Link) until this is called,
+   0xE022 for the CX II, and back to 0xE012 after tiu_mock_reset(). */
+void tiu_mock_set_pid(uint16_t pid);
 #endif

@@ -22,11 +22,12 @@ typedef struct mock_chunk {
     uint8_t data[]; /* C11 flexible member, no VLA */
 } mock_chunk;
 
-static tiu_buf g_sent;          /* everything written, in order */
-static mock_chunk *g_head;      /* next chunk to read from */
+static uint16_t g_pid = MOCK_PID; /* identity the mock reports */
+static tiu_buf g_sent;            /* everything written, in order */
+static mock_chunk *g_head;        /* next chunk to read from */
 static mock_chunk *g_tail;
 static bool g_open;
-static int g_token;             /* non-NULL handle so callers see a live ctx */
+static int g_token;               /* non-NULL handle so callers see a live ctx */
 
 static void chunk_free_all(void) {
     mock_chunk *c = g_head;
@@ -111,7 +112,7 @@ static int mock_ids(void *ctx, uint16_t *vid, uint16_t *pid) {
         return TIU_E_DEVICE;
     }
     if (vid) *vid = MOCK_VID;
-    if (pid) *pid = MOCK_PID;
+    if (pid) *pid = g_pid;
     return TIU_OK;
 }
 
@@ -126,6 +127,14 @@ const tiu_transport_ops *tiu_transport_mock(void) {
 void tiu_mock_reset(void) {
     chunk_free_all();
     tiu_buf_reset(&g_sent);
+    g_pid = MOCK_PID;
+}
+
+/* Makes the mock claim another model: a CX II (0xE022) is the one that waits to
+ * be tunnelled to, so a test that leaves the default alone drives the classic
+ * wire. */
+void tiu_mock_set_pid(uint16_t pid) {
+    g_pid = pid;
 }
 
 int tiu_mock_queue_response(const void *bytes, size_t n) {
