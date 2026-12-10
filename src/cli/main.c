@@ -75,6 +75,7 @@ static void usage_all(FILE *f) {
         }
         fputc('\n', f);
     }
+    fprintf(f, "\nglobal options must come before the group: ti -q dev ls\n");
     fprintf(f, "\nglobal options:\n");
     fprintf(f, "  -h, --help      show help\n");
     fprintf(f, "  -V, --version   show version\n");
@@ -90,14 +91,18 @@ static void usage_group(FILE *f, const char *group) {
     fprintf(f, "usage: ti %s <verb> [options]\n\n", group);
     for (i = 0; i < cmd_count(); i++) {
         if (strcmp(k_cmds[i].group, group)) continue;
-        fprintf(f, "  %-10s %-24s %s\n", k_cmds[i].verb,
-                k_cmds[i].args ? k_cmds[i].args : "", k_cmds[i].summary);
+        fprintf(f, "  %-10s %-24s %s%s\n", k_cmds[i].verb,
+                k_cmds[i].args ? k_cmds[i].args : "", k_cmds[i].summary,
+                k_cmds[i].fn == cmd_todo ? " (not implemented)" : "");
     }
 }
 
 static void usage_cmd(FILE *f, const tiu_cmd *c) {
     fprintf(f, "usage: ti %s %s %s\n\n%s\n", c->group, c->verb,
             c->args ? c->args : "", c->summary);
+    /* A listed verb with a real argument shape reads as working.  Say so here,
+       before the flags are read, rather than only after the work is attempted. */
+    if (c->fn == cmd_todo) fprintf(f, "\nthis command is not implemented yet.\n");
 }
 
 static const tiu_cmd *find_cmd(const char *group, const char *verb) {
