@@ -15,6 +15,10 @@
 #define MOCK_VID 0x0451u /* Texas Instruments */
 #define MOCK_PID 0xE012u /* TI-Nspire / CX, classic Link */
 
+/* Text an injected read failure carries, so a test can tell the transport's own
+ * words from one a layer above wrote over them. */
+#define MOCK_READ_FAILED "mock: the wire failed on request"
+
 typedef struct mock_chunk {
     struct mock_chunk *next;
     size_t off; /* bytes already handed out */
@@ -28,6 +32,8 @@ static mock_chunk *g_head;        /* next chunk to read from */
 static mock_chunk *g_tail;
 static bool g_open;
 static int g_token;               /* non-NULL handle so callers see a live ctx */
+static int g_read_fail;           /* error the next idle read reports instead */
+static int g_closes;              /* how often the backend has been closed */
 
 static void chunk_free_all(void) {
     mock_chunk *c = g_head;
@@ -53,6 +59,7 @@ static int mock_open(void **ctx) {
 static void mock_close(void *ctx) {
     (void)ctx;
     g_open = false;
+    g_closes++;
 }
 
 static int mock_write(void *ctx, const void *buf, size_t len, size_t *done) {
@@ -87,7 +94,15 @@ static int mock_read(void *ctx, void *buf, size_t len, size_t *got) {
     }
     if (!g_head) {
         /* The queue is empty: no peer byte ever arrives.  That is an idle wire,
-         * not a failure, so a caller can tell silence from a broken transport. */
+         * not a failure, so a caller can tell silence from a broken transport.
+         * A test that asks for the failure gets it here, on the read that would
+         * have reported that silence. */
+        if (g_read_fail != TIU_OK) {
+            int rc = g_read_fail;
+            g_read_fail = TIU_OK;
+            tiu_error_set(rc, MOCK_READ_FAILED);
+            return rc;
+        }
         return TIU_OK;
     }
 
@@ -127,6 +142,8 @@ void tiu_mock_reset(void) {
     chunk_free_all();
     tiu_buf_reset(&g_sent);
     g_pid = MOCK_PID;
+    g_read_fail = TIU_OK;
+    g_closes = 0;
 }
 
 /* Makes the mock claim another model: a CX II (0xE022) is the one that waits to
@@ -134,6 +151,14 @@ void tiu_mock_reset(void) {
  * wire. */
 void tiu_mock_set_pid(uint16_t pid) {
     g_pid = pid;
+}
+
+void tiu_mock_fail_next_read(int code) {
+    g_read_fail = code;
+}
+
+int tiu_mock_closes(void) {
+    return g_closes;
 }
 
 int tiu_mock_queue_response(const void *bytes, size_t n) {

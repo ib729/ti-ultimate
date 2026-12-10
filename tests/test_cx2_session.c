@@ -22,6 +22,13 @@
  *   - a Stream payload is one whole Link frame, so the bytes the classic wire
  *     would carry and the bytes inside the tunnel are the same bytes.
  *
+ * Two things beyond the happy path are checked here.  A wire that goes away
+ * once the tunnel is live has to reach the session as the transport's own error
+ * and not as an idle poll, or a caller cannot tell a dead cable from silence.
+ * And an open that fails with the tunnel already up is the only path through
+ * sk_free that has to release the tunnel and the transport together, so the
+ * mock counts its closes and the test insists on exactly one.
+ *
  * Nothing here is a stand-in for a module: session.c, cx2.c, navnet.c, link.c
  * and mock.c are the real ones.
  */
@@ -61,6 +68,10 @@ static const uint8_t LOGIN_DROP[] = { 0x80, 0x00 };
 /* Host messages per exchange: three handshake replies, then one per Link frame
  * the host sends, plus the disconnect on close. */
 #define MSG_MAX 16
+
+/* The words mock.c puts on an injected read failure, so a check can tell "the
+   session passed them on" from "the session wrote its own". */
+#define MOCK_FAIL_TEXT "mock: the wire failed on request"
 
 static int checks;
 static int fails;
@@ -191,11 +202,35 @@ static void calc_ack_next(calculator *c) {
     c->acks++;
 }
 
+/* The two questions a CX II asks before anything is tunnelled.  The three host
+ * replies they earn are the numbers the first Stream ack has to echo, so the
+ * counter is advanced here and nowhere else. */
+static void calc_tunnel_up(calculator *c) {
+    static const uint8_t zero = 0x00;
+
+    calc_navnet(c, TIU_NN_SVC_ADDR, c->seq++, &zero, 1);
+    c->host_seq += 2;   /* the address answer goes out twice, on purpose */
+    calc_navnet(c, TIU_NN_SVC_TIME, c->seq++, &zero, 1);
+    c->host_seq += 1;   /* and the time answer once */
+}
+
+/* The NavNet bring-up alone: the tunnel comes up and the calculator then says
+ * nothing, so the classic handshake has nothing to work with. */
+static calculator build_tunnel_up(void) {
+    calculator c;
+
+    memset(&c, 0, sizeof c);
+    c.tunnel = true;
+    calc_tunnel_up(&c);
+    return c;
+}
+
 /* The whole conversation, in the order session.c asks for it.  Tunnelled, the
  * NavNet bring-up comes first and every host frame gets a Stream ack; raw, the
- * same frames follow each other directly. */
-static calculator build_script(bool tunnel) {
-    static const uint8_t zero = 0x00;
+ * same frames follow each other directly.  `ping_and_close` queues the answers
+ * to what a caller does after a successful open, so a test that wants the wire
+ * to go quiet there can leave them out. */
+static calculator build_script(bool tunnel, bool ping_and_close) {
     uint8_t echo_sid[2];
     calculator c;
 
@@ -203,15 +238,7 @@ static calculator build_script(bool tunnel) {
     c.tunnel = tunnel;
     tiu_wr16be(echo_sid, SID_ECHO);
 
-    if (tunnel) {
-        /* The calculator's own bring-up: it asks for an address, then for the
-         * time.  Those three host replies are the numbers the first Stream ack
-         * has to echo, so they are counted here and nowhere else. */
-        calc_navnet(&c, TIU_NN_SVC_ADDR, c.seq++, &zero, 1);
-        c.host_seq += 2;   /* the address answer goes out twice, on purpose */
-        calc_navnet(&c, TIU_NN_SVC_TIME, c.seq++, &zero, 1);
-        c.host_seq += 1;   /* and the time answer once */
-    }
+    if (tunnel) calc_tunnel_up(&c);
 
     /* The classic bring-up, unchanged inside the tunnel. */
     calc_frame(&c, 0, 0, SID_ADDR, SID_ADDR, 0, 1, NULL, 0);
@@ -228,6 +255,7 @@ static calculator build_script(bool tunnel) {
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_ECHO, HOST_SID_1, 0, 1,
                ECHO_PROBE, sizeof ECHO_PROBE);
     if (tunnel) calc_ack_next(&c);          /* the host acks the echo reply */
+    if (!ping_and_close) return c;
 
     /* A ping on the link the handshake just opened: the tunnel has to carry a
      * real exchange, not only the bring-up. */
@@ -327,7 +355,7 @@ static void test_cx2_session(void) {
 
     use_mock();
     tiu_mock_set_pid(PID_CX2);
-    c = build_script(true);
+    c = build_script(true, true);
 
     /* The assertion this file exists for: with the mock reporting 0xE022 the
      * session has to bring the tunnel up and then finish the classic handshake
@@ -407,7 +435,7 @@ static void test_classic_session(void) {
     /* No tiu_mock_set_pid here on purpose: tiu_mock_reset has to put the
      * identity back to 0xE012, or tests would inherit each other's model. */
     use_mock();
-    c = build_script(false);
+    c = build_script(false, true);
 
     if (tiu_session_open(&s) != TIU_OK) {
         checks++;
@@ -447,7 +475,7 @@ static void test_unframed_link_is_rejected(void) {
 
     use_mock();
     tiu_mock_set_pid(PID_CX2);
-    (void)build_script(false);     /* the frames, with no tunnel around them */
+    (void)build_script(false, true);   /* the frames, with no tunnel around them */
 
     CHECK(tiu_session_open(&s) != TIU_OK);
     CHECK(s == NULL);
@@ -458,11 +486,93 @@ static void test_unframed_link_is_rejected(void) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 4. A wire that breaks after the tunnel is live is not a quiet one.   */
+
+/* The tunnel must hand the transport's own code up, not report an idle read:
+ * a session that cannot tell a dead cable from silence polls it for ever. */
+static void test_broken_wire_is_not_idle(void) {
+    calculator c;
+    tiu_session *s = NULL;
+
+    use_mock();
+    tiu_mock_set_pid(PID_CX2);
+    /* The bring-up only: nothing is queued to answer what follows the open. */
+    c = build_script(true, false);
+
+    if (tiu_session_open(&s) != TIU_OK) {
+        checks++;
+        fails++;
+        printf("FAIL: tiu_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CX2,
+               tiu_error_str());
+        tiu_mock_reset();
+        return;
+    }
+
+    /* The ping's own Stream message is still acked, so the injected failure
+       lands on the read that would otherwise have reported an idle wire. */
+    calc_ack_next(&c);
+    tiu_mock_fail_next_read(TIU_E_IO);
+    CHECK(tiu_session_ping(s) == TIU_E_IO);
+    CHECK(strcmp(tiu_error_str(), MOCK_FAIL_TEXT) == 0);
+
+    tiu_session_close(s);   /* its disconnect has no ack either; close swallows that */
+    CHECK(tiu_mock_closes() == 1);
+    tiu_mock_reset();
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Tunnel up, Link handshake failed: the path that has to let go of  */
+/*    the tunnel and the transport together.                            */
+
+/* Nothing but the NavNet bring-up is queued, so the classic handshake cannot
+ * get past its first write.  That is the only open that fails with a live
+ * tunnel under it, so it is where sk_free has to release both. */
+static void test_failed_handshake_releases_everything(void) {
+    tiu_session *s = NULL;
+    const tiu_buf *log;
+    wire_msg v[MSG_MAX];
+    size_t n;
+
+    use_mock();
+    tiu_mock_set_pid(PID_CX2);
+    (void)build_tunnel_up();
+    CHECK(tiu_mock_closes() == 0);   /* the count starts from the reset, not older */
+
+    CHECK(tiu_session_open(&s) != TIU_OK);
+    CHECK(s == NULL);
+
+    /* Both releases happened, once each.  A silent leak of the session and the
+       tunnel structs is invisible from here; a double close is not. */
+    CHECK(tiu_mock_closes() == 1);
+
+    /* The tunnel really was live when the handshake gave up: three handshake
+       replies, then the Link address assignment as a Stream message that no
+       calculator ever acked. */
+    log = tiu_mock_sent();
+    n = tunnel_msgs(log, v, MSG_MAX);
+    CHECK(n == 4);
+    if (n == 4) {
+        CHECK(v[0].h.service == TIU_NN_SVC_ADDR);
+        CHECK(v[1].h.service == TIU_NN_SVC_ADDR);
+        CHECK(v[2].h.service == TIU_NN_SVC_TIME);
+        CHECK(v[3].h.service == TIU_NN_SVC_STREAM);
+        CHECK(v[3].h.seqno == 3);                  /* after those three replies */
+        CHECK(v[3].plen == (size_t)TIU_LINK_HDR + 4);
+        CHECK(tiu_link_validate(v[3].pl, v[3].plen) == TIU_OK);
+        CHECK(tiu_rd16be(v[3].pl + 8) == SID_ADDR); /* dst_sid of the assignment */
+    }
+
+    tiu_mock_reset();
+}
+
+/* ------------------------------------------------------------------ */
 int main(void) {
     tiu_buf_init(&g_tunnel_frames);
     test_cx2_session();
     test_classic_session();
     test_unframed_link_is_rejected();
+    test_broken_wire_is_not_idle();
+    test_failed_handshake_releases_everything();
     tiu_buf_free(&g_tunnel_frames);
 
     printf("%s: %d checks, %d failures\n", fails ? "FAILED" : "ok", checks, fails);
