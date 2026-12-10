@@ -40,16 +40,25 @@ static bool read_yes(void) {
    call by refusing the request, so the two have to be told apart first. */
 static int remove_one(tiu_session *s, const char *path) {
     tiu_dev_entry e;
+    char first[TIU_ERRMSG];
+    int code, first_code;
 
     memset(&e, 0, sizeof e);
     if (tiu_fs_attr(s, path, &e) == TIU_OK)
         return e.is_dir ? tiu_fs_rmdir(s, path) : tiu_fs_delete(s, path);
 
-    /* No attributes to go on: try the file call, then the folder one. */
+    /* No attributes to go on: try the file call, then the folder one.  Keep the
+       first failure's words, because the second attempt asks the wrong question
+       about whatever the path really is. */
     tiu_error_clear();
     if (tiu_fs_delete(s, path) == TIU_OK) return TIU_OK;
+    first_code = tiu_err.code;
+    snprintf(first, sizeof first, "%s", tiu_err.msg);
     tiu_error_clear();
-    return tiu_fs_rmdir(s, path);
+    code = tiu_fs_rmdir(s, path);
+    if (code == TIU_OK) return TIU_OK;
+    if (first[0]) tiu_error_set(first_code, "%s", first);
+    return first_code;
 }
 
 int tiu_cmd_dev_rm(int argc, char **argv) {

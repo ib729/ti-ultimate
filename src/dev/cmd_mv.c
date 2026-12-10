@@ -92,11 +92,8 @@ int tiu_cmd_dev_mv(int argc, char **argv) {
             return TIU_OK;
         }
     }
-    if (exists) {
-        fprintf(stderr, "ti: %s %s\n", tiu_g.dry_run ? "would destroy" : "destroying", dst);
-    }
-
     if (tiu_g.dry_run) {
+        if (exists) fprintf(stderr, "ti: would destroy %s\n", dst);
         fprintf(stderr, "ti: would move %s to %s\n", src, dst);
         tiu_session_close(s);
         s = NULL;
@@ -108,6 +105,9 @@ int tiu_cmd_dev_mv(int argc, char **argv) {
             tiu_error_set(TIU_E_DEVICE, "cannot move %s to %s: %s", src, dst, detail);
             return TIU_E_DEVICE;
         }
+        /* Only now, once the device has taken it: a refused move must never
+           leave a log claiming the destination is gone. */
+        if (exists) fprintf(stderr, "ti: replaced %s\n", dst);
         tiu_progress("moved %s to %s", src, dst);
         tiu_session_close(s);
         s = NULL;
