@@ -1,6 +1,7 @@
 #include "common/buf.h"
 #include "common/alloc.h"
 #include "common/err.h"
+#include "common/path.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,20 +84,8 @@ int tiu_buf_read_file(const char *path, tiu_buf *out) {
 }
 
 int tiu_io_write(const char *path, const void *data, size_t n) {
-    FILE *f;
-    if (!path) return TIU_E_USAGE;
-    if (strcmp(path, "-") == 0) {
-        if (n && fwrite(data, 1, n, stdout) != n) { tiu_error_set(TIU_E_IO, "write error on stdout"); return TIU_E_IO; }
-        return TIU_OK;
-    }
-    f = fopen(path, "wb");
-    if (!f) { tiu_error_set(TIU_E_IO, "cannot create %s", path); return TIU_E_IO; }
-    if (n && fwrite(data, 1, n, f) != n) {
-        fclose(f);
-        remove(path);
-        tiu_error_set(TIU_E_IO, "write error on %s", path);
-        return TIU_E_IO;
-    }
-    if (fclose(f) != 0) { remove(path); tiu_error_set(TIU_E_IO, "close failed on %s", path); return TIU_E_IO; }
-    return TIU_OK;
+    /* Never truncate an existing destination in place: a failed write would
+       leave the user with nothing. tiu_write_atomic writes a sibling temp and
+       renames only on success. */
+    return tiu_write_atomic(path, data, n);
 }

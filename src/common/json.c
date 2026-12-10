@@ -29,7 +29,19 @@ static void sep(tiu_json *j) {
     indent(j);
 }
 
+bool tiu_json_failed(const tiu_json *j) { return j->failed; }
+
+static bool room(tiu_json *j) {
+    if (j->depth + 1 >= TIU_JSON_DEPTH) {
+        j->failed = true;
+        tiu_error_set(TIU_E_FORMAT, "json: nesting deeper than %d", TIU_JSON_DEPTH - 1);
+        return false;
+    }
+    return true;
+}
+
 void tiu_json_obj_open(tiu_json *j) {
+    if (!room(j)) return;
     sep(j);
     tiu_buf_put8(&j->b, '{');
     if (j->depth < TIU_JSON_DEPTH) { j->empty[j->depth] = true; }
@@ -37,12 +49,13 @@ void tiu_json_obj_open(tiu_json *j) {
 }
 
 void tiu_json_obj_close(tiu_json *j) {
-    j->depth--;
+    if (!j->failed && j->depth > 0) j->depth--;
     if (j->depth >= 0 && j->depth < TIU_JSON_DEPTH && !j->empty[j->depth]) indent(j);
     tiu_buf_put8(&j->b, '}');
 }
 
 void tiu_json_arr_open(tiu_json *j) {
+    if (!room(j)) return;
     sep(j);
     tiu_buf_put8(&j->b, '[');
     if (j->depth < TIU_JSON_DEPTH) { j->empty[j->depth] = true; }
@@ -50,7 +63,7 @@ void tiu_json_arr_open(tiu_json *j) {
 }
 
 void tiu_json_arr_close(tiu_json *j) {
-    j->depth--;
+    if (!j->failed && j->depth > 0) j->depth--;
     if (j->depth >= 0 && j->depth < TIU_JSON_DEPTH && !j->empty[j->depth]) indent(j);
     tiu_buf_put8(&j->b, ']');
 }
@@ -113,6 +126,7 @@ void tiu_json_raw(tiu_json *j, const char *js) {
 }
 
 const char *tiu_json_text(tiu_json *j) {
+    if (j->failed || !j->b.data) return "";
     tiu_buf_put8(&j->b, '\0');
-    return (const char *)j->b.data;
+    return j->b.data ? (const char *)j->b.data : "";
 }

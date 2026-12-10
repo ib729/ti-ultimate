@@ -18,9 +18,12 @@ void tiu_progress(const char *fmt, ...) {
 }
 
 bool tiu_want_help(int argc, char **argv) {
+    /* Only --help, and only before a literal --: "-h" in a command's arguments
+       may be a filename, and after -- nothing is an option. */
     int i;
     for (i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return true;
+        if (!strcmp(argv[i], "--")) return false;
+        if (!strcmp(argv[i], "--help")) return true;
     }
     return false;
 }

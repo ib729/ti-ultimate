@@ -9,6 +9,7 @@ typedef struct {
     int depth;
     bool empty[TIU_JSON_DEPTH];
     bool key;
+    bool failed;
 } tiu_json;
 void tiu_json_init(tiu_json *j);
 void tiu_json_free(tiu_json *j);
@@ -23,4 +24,5 @@ void tiu_json_int(tiu_json *j, int64_t v);
 void tiu_json_bool(tiu_json *j, bool v);
 void tiu_json_raw(tiu_json *j, const char *js);
 const char *tiu_json_text(tiu_json *j);
+bool tiu_json_failed(const tiu_json *j);
 #endif

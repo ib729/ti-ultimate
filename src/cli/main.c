@@ -141,6 +141,7 @@ int main(int argc, char **argv) {
        command-local --version is not eaten by the tool's own --version. */
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
+        if (!strcmp(a, "--")) { i++; break; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             usage_all(stdout);
             free(rest);
@@ -188,7 +189,7 @@ int main(int argc, char **argv) {
         free(rest);
         return TIU_E_USAGE;
     }
-    if (tiu_want_help(argc, argv)) {
+    if (tiu_want_help(nrest - 3, rest + 3)) {
         usage_cmd(stdout, cmd);
         free(rest);
         return TIU_OK;
