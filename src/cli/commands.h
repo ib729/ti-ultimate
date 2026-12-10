@@ -26,5 +26,7 @@ int tiu_cmd_dev_mv(int argc, char **argv);
 int tiu_cmd_dev_mkdir(int argc, char **argv);
 int tiu_cmd_dev_df(int argc, char **argv);
 int tiu_cmd_dev_ping(int argc, char **argv);
+int tiu_cmd_dev_shot(int argc, char **argv);
+int tiu_cmd_doc_show(int argc, char **argv);
 
 #endif
