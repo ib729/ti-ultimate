@@ -68,7 +68,9 @@ int tiu_cmd_tns_list(int argc, char **argv) {
         tiu_json_obj_close(&j);
         rc = tiu_tns_cmd_json_flush(&j);
     } else if (!zopen) {
+        /* Nothing was listed, so this must not exit 0. */
         fprintf(stderr, "tiu: %s: %s, not a document container\n", file, tiu_kind_name(kind));
+        rc = TIU_E_FORMAT;
     } else {
         for (k = 0; k < z.count; k++) printf("%s\n", z.entries[k].name);
     }

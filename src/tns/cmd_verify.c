@@ -6,6 +6,7 @@
 #include "common/json.h"
 #include "common/zio.h"
 #include "crypto/m13.h"
+#include "tns/decode.h"
 #include "tns/container.h"
 #include "tns/zip.h"
 #include <stdarg.h>
@@ -122,41 +123,20 @@ static void check_entry(const tiu_zip *z, const tiu_zip_entry *e, size_t idx, si
         problems_add(p, "entry %zu (%s): %s", idx, e->name, tiu_error_str());
         goto out;
     }
-    switch (e->method) {
-    case 0:
-        bytes = raw.data;
-        nbytes = raw.len;
-        break;
-    case 8:
-        rc = tiu_inflate(raw.data, raw.len, plain_limit(e, raw.len), &plain);
-        if (rc != TIU_OK) {
-            problems_add(p, "entry %zu (%s): deflate stream is broken: %s", idx, e->name,
-                         tiu_error_str());
-            goto out;
-        }
-        bytes = plain.data;
-        nbytes = plain.len;
-        how = "decoded bytes";
-        break;
-    case 13:
-        rc = tiu_m13_decode(raw.data, raw.len, &plain);
-        if (rc != TIU_OK) {
-            problems_add(p, "entry %zu (%s): method 13 envelope is broken: %s", idx, e->name,
-                         tiu_error_str());
-            goto out;
-        }
-        /* A method 13 header's crc32 and uncompressed_size describe the readable
-           document, but the decode stops at the TIXC token stream, which is
-           shorter: expanding it needs the token codec, not this command. So the
-           crc is only comparable when the decode already is the described form. */
-        if (plain.len != (size_t)e->usize) goto out;
-        bytes = plain.data;
-        nbytes = plain.len;
-        how = "decoded bytes";
-        break;
-    default:
-        problems_add(p, "entry %zu (%s): compression method %u cannot be verified", idx, e->name,
-                     (unsigned)e->method);
+    rc = tiu_tns_decode_entry(e, &raw, plain_limit(e, raw.len), &plain);
+    if (rc != TIU_OK) {
+        problems_add(p, "entry %zu (%s): %s", idx, e->name, tiu_error_str());
+        goto out;
+    }
+    bytes = plain.data;
+    nbytes = plain.len;
+    how = "decoded bytes";
+    /* crc32 and uncompressed_size describe the readable document, so they only
+       match once the entry has been expanded all the way. Say so rather than
+       silently passing an entry nobody decoded. */
+    if (e->usize != 0 && nbytes != (size_t)e->usize) {
+        problems_add(p, "entry %zu (%s): decodes to %zu bytes, the header says %lu", idx, e->name,
+                     nbytes, (unsigned long)e->usize);
         goto out;
     }
     got = tiu_crc32(bytes, nbytes);
