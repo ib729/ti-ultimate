@@ -27,6 +27,7 @@ typedef struct {
     size_t         count;
     uint16_t       version;   /* parsed from the *TIMLP%04X tag, e.g. 0x0900 */
     bool           mangled_first;
+    const void    *self;      /* == this container while open; guards misuse */
 } tiu_zip;
 
 int  tiu_zip_open(const void *data, size_t size, tiu_zip *z);

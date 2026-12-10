@@ -398,16 +398,25 @@ int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
     /* A trailer signature can also occur inside payloads or an archive
        comment, so try them from the end and keep the first that yields a
        directory that parses. */
-    for (pos = size - EOCD_LEN + 1; pos-- > 0; ) {
-        if (!at(d, size, pos, SIG_EOCD_TNS, 4) && !at(d, size, pos, SIG_EOCD_ZIP, 4)) continue;
-        saw_trailer = true;
-        trailer = pos;
-        rc = try_trailer(d, size, pos, &recs, &count, &cd_start);
-        if (rc == TIU_OK) {
-            found = true;
-            break;
+    {
+        /* The real trailer is at the end, optionally followed by an archive
+           comment of at most 65535 bytes, and try_trailer is itself linear.
+           Scanning every byte made reads quadratic: 80 KB took a second and
+           320 KB took twenty-five. A small fixed budget keeps it linear and
+           still handles comments that happen to contain the signature. */
+        size_t budget = 8;
+        for (pos = size - EOCD_LEN + 1; pos-- > 0; ) {
+            if (!at(d, size, pos, SIG_EOCD_TNS, 4) && !at(d, size, pos, SIG_EOCD_ZIP, 4)) continue;
+            saw_trailer = true;
+            trailer = pos;
+            rc = try_trailer(d, size, pos, &recs, &count, &cd_start);
+            if (rc == TIU_OK) {
+                found = true;
+                break;
+            }
+            if (rc != TIU_E_FORMAT) goto fail;
+            if (--budget == 0) break;
         }
-        if (rc != TIU_E_FORMAT) goto fail;
     }
     if (!found) {
         if (saw_trailer) {
@@ -472,6 +481,7 @@ int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
     /* A successful walk always holds at least one record; the tag decides
        whether this is a TI document or a plain ZIP wearing the extension. */
     if (count > 0 && read_tag(d, size, res[0].hdr_off, &z->version)) z->mangled_first = true;
+    z->self = z;   /* only a fully opened container is usable */
 
     rc = TIU_OK;
     goto done;
@@ -493,7 +503,7 @@ void tiu_zip_close(tiu_zip *z) {
 long tiu_zip_index(const tiu_zip *z, const char *name) {
     size_t i;
 
-    if (!z || !name || !z->entries) return -1;
+    if (!z || !name || !z->entries || z->self != z) return -1;
     for (i = 0; i < z->count; i++) {
         if (strcmp(z->entries[i].name, name) == 0) return (long)i;
     }
@@ -511,6 +521,13 @@ int tiu_zip_raw(const tiu_zip *z, const tiu_zip_entry *e, tiu_buf *out) {
 
     if (!z || !e || !out) {
         tiu_error_set(TIU_E_USAGE, "zip: raw bytes need a container, an entry and a buffer");
+        return TIU_E_USAGE;
+    }
+    /* A container that is closed, zeroed or simply not the caller's own has no
+       trustworthy entries pointer, and the range check below would happily
+       read through it. Identity first. */
+    if (z->self != z) {
+        tiu_error_set(TIU_E_USAGE, "zip: not an open container");
         return TIU_E_USAGE;
     }
     first = (uintptr_t)z->entries;

@@ -796,6 +796,7 @@ static void test_api_misuse(void) {
         CHECK(tiu_zip_index(&z, NULL) == -1);
 
         memset(&foreign, 0, sizeof foreign);
+        memset(&other, 0, sizeof other);
         CHECK(tiu_zip_raw(&z, &foreign, &buf) == TIU_E_USAGE);
         CHECK(tiu_zip_raw(&z, NULL, &buf) == TIU_E_USAGE);
         CHECK(tiu_zip_raw(&z, &z.entries[0], NULL) == TIU_E_USAGE);
