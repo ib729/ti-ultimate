@@ -12,11 +12,11 @@
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev rm [-f] PATH...\n", stderr);
+    fputs("\nusage: ti dev rm [-f] PATH...\n", stderr);
     return TIU_E_USAGE;
 }
 
@@ -76,7 +76,7 @@ int tiu_cmd_dev_rm(int argc, char **argv) {
     if (!npaths) { rc = bad("missing device path"); goto out; }
 
     if (!force && !tiu_g.dry_run && !isatty(STDIN_FILENO)) {
-        fputs("tiu: refusing to delete without confirmation: "
+        fputs("ti: refusing to delete without confirmation: "
               "pass -f to delete without asking\n", stderr);
         rc = TIU_E_USAGE;
         goto out;
@@ -88,17 +88,17 @@ int tiu_cmd_dev_rm(int argc, char **argv) {
     for (i = 0; i < npaths; i++) {
         const char *p = paths[i];
         if (tiu_g.dry_run) {
-            fprintf(stderr, "tiu: would remove %s\n", p);
+            fprintf(stderr, "ti: would remove %s\n", p);
             done[removed++] = p;
             continue;
         }
         if (force) {
-            fprintf(stderr, "tiu: removing %s\n", p);
+            fprintf(stderr, "ti: removing %s\n", p);
         } else {
-            fprintf(stderr, "tiu: remove %s? [y/N] ", p);
+            fprintf(stderr, "ti: remove %s? [y/N] ", p);
             fflush(stderr);
             if (!read_yes()) {
-                fprintf(stderr, "tiu: skipped %s\n", p);
+                fprintf(stderr, "ti: skipped %s\n", p);
                 continue;
             }
         }
@@ -107,7 +107,7 @@ int tiu_cmd_dev_rm(int argc, char **argv) {
             done[removed++] = p;
         } else {
             snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "rejected");
-            fprintf(stderr, "tiu: cannot remove %s: %s\n", p, detail);
+            fprintf(stderr, "ti: cannot remove %s: %s\n", p, detail);
             failed++;
         }
     }
@@ -115,7 +115,7 @@ int tiu_cmd_dev_rm(int argc, char **argv) {
     s = NULL;
 
     if (failed) {
-        fprintf(stderr, "tiu: %d of %d path(s) not removed\n", failed, npaths);
+        fprintf(stderr, "ti: %d of %d path(s) not removed\n", failed, npaths);
         tiu_error_clear();
         rc = TIU_E_DEVICE;
         goto out;

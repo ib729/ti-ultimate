@@ -5,7 +5,7 @@ CFLAGS  += $(WARN) -Isrc -MMD -MP
 LDFLAGS +=
 LDLIBS  += -lz
 
-BIN   := tiu
+BIN   := ti
 SRCS  := $(shell find src -name '*.c' | sort)
 OBJS  := $(SRCS:src/%.c=build/%.o)
 DEPS  := $(OBJS:.o=.d)

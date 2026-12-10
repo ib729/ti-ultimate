@@ -1,4 +1,4 @@
-/* tiu tns delete -- drop named entries from a document container.
+/* ti tns delete -- drop named entries from a document container.
  *
  * Everything that is not named is copied through untouched: order, methods,
  * DOS timestamps, CRC-32, declared sizes, payload bytes and the container
@@ -20,7 +20,7 @@
 #define TIU_TNS_VERSION_DEFAULT 0x0900u
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns delete FILE ENTRY...\n");
+    fprintf(stderr, "usage: ti tns delete FILE ENTRY...\n");
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {

@@ -8,11 +8,11 @@
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev ping\n", stderr);
+    fputs("\nusage: ti dev ping\n", stderr);
     return TIU_E_USAGE;
 }
 

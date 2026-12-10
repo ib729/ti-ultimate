@@ -1,4 +1,4 @@
-/* tiu tns append -- add files to a document container as new entries.
+/* ti tns append -- add files to a document container as new entries.
  *
  * Existing entries keep their order, payload bytes, DOS timestamps, CRC-32,
  * declared sizes and the container version. New entries get a current DOS
@@ -29,7 +29,7 @@
  * real container (tns-tool-wasm/convert/plantilla.tns, method-13 header). */
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns append FILE ENTRY...\n");
+    fprintf(stderr, "usage: ti tns append FILE ENTRY...\n");
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {

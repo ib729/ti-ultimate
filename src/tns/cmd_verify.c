@@ -150,7 +150,7 @@ out:
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns verify FILE [--json]\n");
+    fprintf(stderr, "usage: ti tns verify FILE [--json]\n");
 }
 
 int tiu_cmd_tns_verify(int argc, char **argv) {
@@ -253,7 +253,7 @@ int tiu_cmd_tns_verify(int argc, char **argv) {
         rc = tiu_tns_cmd_json_flush(&j);
         if (rc == TIU_OK && pl.n) rc = TIU_E_FORMAT;
     } else {
-        for (k = 0; k < pl.n; k++) fprintf(stderr, "tiu: %s\n", pl.msg[k]);
+        for (k = 0; k < pl.n; k++) fprintf(stderr, "ti: %s\n", pl.msg[k]);
         if (kind != TIU_KIND_DOCUMENT) {
             printf("%s: %s, not a document container; nothing to verify\n", file,
                    tiu_kind_name(kind));

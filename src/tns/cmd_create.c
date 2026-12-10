@@ -1,6 +1,6 @@
-/* tiu tns create -- rebuild a document container from a directory.
+/* ti tns create -- rebuild a document container from a directory.
  *
- * With a DIR/.tns/manifest.json (written by "tiu tns extract") the manifest
+ * With a DIR/.tns/manifest.json (written by "ti tns extract") the manifest
  * decides entry order, names, methods, DOS timestamps, CRC-32, declared sizes
  * and the container version. Without one, every regular file in DIR becomes an
  * entry: Document.xml first, then the rest in sorted order, .xml through method
@@ -51,7 +51,7 @@ typedef struct {
 } src_entry;
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns create DIR -o OUT [--version HEX]\n");
+    fprintf(stderr, "usage: ti tns create DIR -o OUT [--version HEX]\n");
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {

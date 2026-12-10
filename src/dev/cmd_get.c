@@ -12,11 +12,11 @@
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev get PATH [-o FILE]\n", stderr);
+    fputs("\nusage: ti dev get PATH [-o FILE]\n", stderr);
     return TIU_E_USAGE;
 }
 
@@ -87,7 +87,7 @@ int tiu_cmd_dev_get(int argc, char **argv) {
 
     tiu_fmt_size(size, sizeof size, data.len);
     if (tiu_g.dry_run) {
-        fprintf(stderr, "tiu: would write %s (%s) to %s\n", src, size,
+        fprintf(stderr, "ti: would write %s (%s) to %s\n", src, size,
                 strcmp(dst, "-") ? dst : "stdout");
     } else {
         /* Written under a temporary name and renamed, so no half a file is left behind. */

@@ -9,11 +9,11 @@
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev mkdir PATH\n", stderr);
+    fputs("\nusage: ti dev mkdir PATH\n", stderr);
     return TIU_E_USAGE;
 }
 
@@ -54,7 +54,7 @@ int tiu_cmd_dev_mkdir(int argc, char **argv) {
     }
 
     if (tiu_g.dry_run) {
-        fprintf(stderr, "tiu: would create %s\n", path);
+        fprintf(stderr, "ti: would create %s\n", path);
     } else {
         rc = tiu_fs_mkdir(s, path);
         if (rc != TIU_OK) {

@@ -15,7 +15,7 @@ void tiu_tns_cmd_json_entries(tiu_json *j, const tiu_zip *z, long only);
 int  tiu_tns_cmd_json_flush(tiu_json *j);
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns list FILE [--json]\n");
+    fprintf(stderr, "usage: ti tns list FILE [--json]\n");
 }
 
 int tiu_cmd_tns_list(int argc, char **argv) {
@@ -69,7 +69,7 @@ int tiu_cmd_tns_list(int argc, char **argv) {
         rc = tiu_tns_cmd_json_flush(&j);
     } else if (!zopen) {
         /* Nothing was listed, so this must not exit 0. */
-        fprintf(stderr, "tiu: %s: %s, not a document container\n", file, tiu_kind_name(kind));
+        fprintf(stderr, "ti: %s: %s, not a document container\n", file, tiu_kind_name(kind));
         rc = TIU_E_FORMAT;
     } else {
         for (k = 0; k < z.count; k++) printf("%s\n", z.entries[k].name);

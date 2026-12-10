@@ -30,15 +30,15 @@ bool tiu_want_help(int argc, char **argv) {
 }
 
 int tiu_usage_unknown(const tiu_cmd *c) {
-    fprintf(stderr, "tiu: unexpected argument or option\n");
-    fprintf(stderr, "usage: tiu %s %s %s\n", c->group, c->verb, c->args ? c->args : "");
+    fprintf(stderr, "ti: unexpected argument or option\n");
+    fprintf(stderr, "usage: ti %s %s %s\n", c->group, c->verb, c->args ? c->args : "");
     return TIU_E_USAGE;
 }
 
 int tiu_check_write(const char *path) {
     if (tiu_g.dry_run) {
-        if (path && *path) fprintf(stderr, "tiu: would rewrite %s (-n, nothing done)\n", path);
-        else fprintf(stderr, "tiu: would write output (-n, nothing done)\n");
+        if (path && *path) fprintf(stderr, "ti: would rewrite %s (-n, nothing done)\n", path);
+        else fprintf(stderr, "ti: would write output (-n, nothing done)\n");
         return TIU_E_USAGE;
     }
     return TIU_OK;

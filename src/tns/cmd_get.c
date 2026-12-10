@@ -26,7 +26,7 @@ static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns get FILE ENTRY [-o FILE] [--json]\n");
+    fprintf(stderr, "usage: ti tns get FILE ENTRY [-o FILE] [--json]\n");
 }
 
 int tiu_cmd_tns_get(int argc, char **argv) {

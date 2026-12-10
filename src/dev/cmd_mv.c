@@ -11,11 +11,11 @@
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev mv [-f] SRC DST\n", stderr);
+    fputs("\nusage: ti dev mv [-f] SRC DST\n", stderr);
     return TIU_E_USAGE;
 }
 
@@ -84,20 +84,20 @@ int tiu_cmd_dev_mv(int argc, char **argv) {
             tiu_session_close(s);
             return bad("%s exists on the device: pass -f to replace it", dst);
         }
-        fprintf(stderr, "tiu: moving %s onto %s destroys the latter: continue? [y/N] ", src, dst);
+        fprintf(stderr, "ti: moving %s onto %s destroys the latter: continue? [y/N] ", src, dst);
         fflush(stderr);
         if (!read_yes()) {
-            fprintf(stderr, "tiu: skipped %s\n", dst);
+            fprintf(stderr, "ti: skipped %s\n", dst);
             tiu_session_close(s);
             return TIU_OK;
         }
     }
     if (exists) {
-        fprintf(stderr, "tiu: %s %s\n", tiu_g.dry_run ? "would destroy" : "destroying", dst);
+        fprintf(stderr, "ti: %s %s\n", tiu_g.dry_run ? "would destroy" : "destroying", dst);
     }
 
     if (tiu_g.dry_run) {
-        fprintf(stderr, "tiu: would move %s to %s\n", src, dst);
+        fprintf(stderr, "ti: would move %s to %s\n", src, dst);
         tiu_session_close(s);
         s = NULL;
     } else {

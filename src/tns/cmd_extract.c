@@ -1,4 +1,4 @@
-/* tiu tns extract -- write every entry of a document container to a directory.
+/* ti tns extract -- write every entry of a document container to a directory.
  *
  * By default the payload is decoded: a method-13 entry becomes the plain
  * document XML (decrypt, inflate, and expand the TIXC token stream when the
@@ -32,7 +32,7 @@
 #define TIU_RELMAX 512
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns extract FILE [-C DIR] [--raw]\n");
+    fprintf(stderr, "usage: ti tns extract FILE [-C DIR] [--raw]\n");
 }
 
 static int check_document(const tiu_zip *z) {
@@ -298,7 +298,7 @@ int tiu_cmd_tns_extract(int argc, char **argv) {
     json_open = true;
     tiu_json_obj_open(&j);
     tiu_json_key(&j, "format");
-    tiu_json_str(&j, "tiu-tns-extract");
+    tiu_json_str(&j, "ti-tns-extract");
     tiu_json_key(&j, "version");
     tiu_json_uint(&j, 1);
     tiu_json_key(&j, "container_version");

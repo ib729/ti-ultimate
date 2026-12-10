@@ -11,11 +11,11 @@
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev ls [PATH]\n", stderr);
+    fputs("\nusage: ti dev ls [PATH]\n", stderr);
     return TIU_E_USAGE;
 }
 

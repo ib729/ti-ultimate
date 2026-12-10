@@ -9,7 +9,7 @@
 
 static int cmd_todo(int argc, char **argv) {
     (void)argc; (void)argv;
-    fprintf(stderr, "tiu: not implemented yet\n");
+    fprintf(stderr, "ti: not implemented yet\n");
     return TIU_E_USAGE;
 }
 
@@ -60,7 +60,7 @@ static size_t cmd_count(void) { return sizeof k_cmds / sizeof k_cmds[0]; }
 static void usage_all(FILE *f) {
     size_t i;
     const char *last = "";
-    fprintf(f, "usage: tiu [global options] <group> <verb> [options]\n\n");
+    fprintf(f, "usage: ti [global options] <group> <verb> [options]\n\n");
     fprintf(f, "groups:\n");
     for (i = 0; i < cmd_count(); i++) {
         size_t j;
@@ -87,7 +87,7 @@ static void usage_all(FILE *f) {
 
 static void usage_group(FILE *f, const char *group) {
     size_t i;
-    fprintf(f, "usage: tiu %s <verb> [options]\n\n", group);
+    fprintf(f, "usage: ti %s <verb> [options]\n\n", group);
     for (i = 0; i < cmd_count(); i++) {
         if (strcmp(k_cmds[i].group, group)) continue;
         fprintf(f, "  %-10s %-24s %s\n", k_cmds[i].verb,
@@ -96,7 +96,7 @@ static void usage_group(FILE *f, const char *group) {
 }
 
 static void usage_cmd(FILE *f, const tiu_cmd *c) {
-    fprintf(f, "usage: tiu %s %s %s\n\n%s\n", c->group, c->verb,
+    fprintf(f, "usage: ti %s %s %s\n\n%s\n", c->group, c->verb,
             c->args ? c->args : "", c->summary);
 }
 
@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
     const tiu_cmd *cmd;
 
     rest = malloc(sizeof(char *) * (size_t)(argc + 1));
-    if (!rest) { fprintf(stderr, "tiu: out of memory\n"); return TIU_E_IO; }
+    if (!rest) { fprintf(stderr, "ti: out of memory\n"); return TIU_E_IO; }
     rest[nrest++] = argv[0];
     /* Global options are only recognised before the group name, like git. Once
        the group appears, everything after it belongs to the command, so a
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
             return TIU_OK;
         }
         if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
-            printf("tiu %s\n", TIU_VERSION);
+            printf("ti %s\n", TIU_VERSION);
             free(rest);
             return TIU_OK;
         }
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
 
     cmd = find_cmd(rest[1], rest[2]);
     if (!cmd) {
-        fprintf(stderr, "tiu: unknown command: %s %s\n", rest[1], rest[2]);
+        fprintf(stderr, "ti: unknown command: %s %s\n", rest[1], rest[2]);
         usage_group(stderr, rest[1]);
         free(rest);
         return TIU_E_USAGE;
@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
 
     tiu_error_clear();
     rc = cmd->fn(nrest - 3, rest + 3);
-    if (rc != TIU_OK && tiu_err.msg[0]) fprintf(stderr, "tiu: %s\n", tiu_err.msg);
+    if (rc != TIU_OK && tiu_err.msg[0]) fprintf(stderr, "ti: %s\n", tiu_err.msg);
     free(rest);
     return rc;
 }

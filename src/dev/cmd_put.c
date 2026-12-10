@@ -23,11 +23,11 @@ typedef struct {
 
 static int bad(const char *fmt, ...) {
     va_list ap;
-    fputs("tiu: ", stderr);
+    fputs("ti: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: tiu dev put FILE [PATH] [-f] [--no-verify] [-o PATH]\n", stderr);
+    fputs("\nusage: ti dev put FILE [PATH] [-f] [--no-verify] [-o PATH]\n", stderr);
     return TIU_E_USAGE;
 }
 
@@ -168,10 +168,10 @@ int tiu_cmd_dev_put(int argc, char **argv) {
             tiu_session_close(s);
             return bad("%s exists on the device: pass -f to overwrite it", dst);
         }
-        fprintf(stderr, "tiu: %s exists: overwrite? [y/N] ", dst);
+        fprintf(stderr, "ti: %s exists: overwrite? [y/N] ", dst);
         fflush(stderr);
         if (!read_yes()) {
-            fprintf(stderr, "tiu: skipped %s\n", dst);
+            fprintf(stderr, "ti: skipped %s\n", dst);
             tiu_session_close(s);
             return TIU_OK;
         }
@@ -188,10 +188,10 @@ int tiu_cmd_dev_put(int argc, char **argv) {
     tiu_fmt_size(size, sizeof size, data.len);
 
     if (exists) {
-        fprintf(stderr, "tiu: %s %s\n", tiu_g.dry_run ? "would destroy" : "destroying", dst);
+        fprintf(stderr, "ti: %s %s\n", tiu_g.dry_run ? "would destroy" : "destroying", dst);
     }
     if (tiu_g.dry_run) {
-        fprintf(stderr, "tiu: would write %s to %s (%s)\n",
+        fprintf(stderr, "ti: would write %s to %s (%s)\n",
                 is_stdin(a.local) ? "stdin" : a.local, dst, size);
         tiu_session_close(s);
         goto report;

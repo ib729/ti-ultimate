@@ -1,4 +1,4 @@
-/* tiu tns repack -- read a document container and write it back unchanged.
+/* ti tns repack -- read a document container and write it back unchanged.
  *
  * Every field a container carries is copied through: entry order, names,
  * compression methods, DOS timestamps, CRC-32, declared sizes and the
@@ -22,7 +22,7 @@
 #define TIU_TNS_VERSION_DEFAULT 0x0900u
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns repack FILE -o OUT\n");
+    fprintf(stderr, "usage: ti tns repack FILE -o OUT\n");
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {
@@ -102,7 +102,7 @@ static int write_container(const char *path, const tiu_zip_item *items, size_t n
                keep that promise - archive comments, per-entry extras, a foreign
                flag word - say so on stderr and fail, so a script notices
                instead of shipping a container that quietly changed. */
-            fprintf(stderr, "tiu: repack: output differs from input (%zu -> %zu bytes); "
+            fprintf(stderr, "ti: repack: output differs from input (%zu -> %zu bytes); "
                             "this container carries fields the writer cannot reproduce\n",
                     original->len, out.len);
             tiu_error_set(TIU_E_FORMAT, "repack cannot reproduce %s exactly", path);

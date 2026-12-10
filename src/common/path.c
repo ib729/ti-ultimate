@@ -67,7 +67,7 @@ int tiu_write_atomic(const char *path, const void *data, size_t n) {
         if (n && fwrite(data, 1, n, stdout) != n) { tiu_error_set(TIU_E_IO, "write error"); return TIU_E_IO; }
         return TIU_OK;
     }
-    snprintf(tmp, sizeof tmp, "%s.tiu-tmp-%ld", path, (long)getpid());
+    snprintf(tmp, sizeof tmp, "%s.ti-tmp-%ld", path, (long)getpid());
     f = fopen(tmp, "wb");
     if (!f) { tiu_error_set(TIU_E_IO, "cannot create %s", tmp); return TIU_E_IO; }
     if (n && fwrite(data, 1, n, f) != n) {

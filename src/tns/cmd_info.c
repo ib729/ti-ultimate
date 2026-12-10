@@ -133,7 +133,7 @@ static void print_info(const char *path, tiu_kind kind, size_t size, const tiu_z
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: tiu tns info FILE [--json]\n");
+    fprintf(stderr, "usage: ti tns info FILE [--json]\n");
 }
 
 int tiu_cmd_tns_info(int argc, char **argv) {

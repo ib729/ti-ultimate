@@ -14,6 +14,6 @@ int tiu_tns_decode_entry(const tiu_zip_entry *e, const tiu_buf *stored,
                          size_t limit, tiu_buf *out);
 
 /* A fresh method-13 seed for a document we are writing. Never a constant: the
-   keystream would then be identical in every file tiu produces. */
+   keystream would then be identical in every file ti produces. */
 uint32_t tiu_tns_new_seed(void);
 #endif
