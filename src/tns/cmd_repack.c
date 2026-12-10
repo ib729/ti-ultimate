@@ -98,9 +98,19 @@ static int write_container(const char *path, const tiu_zip_item *items, size_t n
          * something (different trailer conventions, a re-ordered directory). */
         if (original != NULL && (out.len != original->len ||
                                  (out.len != 0 && memcmp(out.data, original->data, out.len) != 0))) {
-            tiu_progress("repack: output differs from input (%zu -> %zu bytes)", original->len, out.len);
+            /* The promise is a byte-identical rewrite. If the writer cannot
+               keep that promise - archive comments, per-entry extras, a foreign
+               flag word - say so on stderr and fail, so a script notices
+               instead of shipping a container that quietly changed. */
+            fprintf(stderr, "tiu: repack: output differs from input (%zu -> %zu bytes); "
+                            "this container carries fields the writer cannot reproduce\n",
+                    original->len, out.len);
+            tiu_error_set(TIU_E_FORMAT, "repack cannot reproduce %s exactly", path);
+            tiu_buf_free(&out);
+            return TIU_E_FORMAT;
         }
-        rc = tiu_write_atomic(path, out.data, out.len);
+        if (rc == TIU_OK) rc = tiu_check_write(path);
+        if (rc == TIU_OK) rc = tiu_write_atomic(path, out.data, out.len);
     }
     tiu_buf_free(&out);
     return rc;

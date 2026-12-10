@@ -20,6 +20,7 @@
  *     selection takes the next one.
  */
 #include "dev/session.h"
+#include <stdlib.h>
 #include "common/alloc.h"
 #include "common/endian.h"
 #include "common/err.h"
@@ -452,8 +453,16 @@ int tiu_session_open(tiu_session **out) {
     if (!out) return TIU_E_USAGE;
     *out = NULL;
     ops = tiu_transport_active();
+    if (!ops) {
+        /* Nothing selected yet: this is the CLI's normal entry, not an error.
+           Honour TIU_TRANSPORT, otherwise try usb. */
+        const char *want = getenv("TIU_TRANSPORT");
+        if (tiu_transport_select(want && *want ? want : "usb") != TIU_OK)
+            return TIU_E_DEVICE;
+        ops = tiu_transport_active();
+    }
     if (!ops || !ops->open || !ops->write || !ops->read) {
-        tiu_error_set(TIU_E_DEVICE, "no link transport is selected");
+        tiu_error_set(TIU_E_DEVICE, "no link transport is available in this build");
         return TIU_E_DEVICE;
     }
     s = tiu_zalloc(sizeof *s);
