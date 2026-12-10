@@ -21,7 +21,10 @@
  */
 
 #define TIU_NN_HDR         12
-#define TIU_NN_MAX_PAYLOAD 1472
+/* The public notes say 1472, and a CX II in the middle of a screenshot
+ * transfer sends 1473, so the ceiling is what the device has been seen to use
+ * with room to spare rather than the documented figure. */
+#define TIU_NN_MAX_PAYLOAD 4096
 
 #define TIU_NN_ADDR_ALL  0xFF
 #define TIU_NN_ADDR_HOST 0xFE

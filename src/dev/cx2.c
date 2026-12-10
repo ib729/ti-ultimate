@@ -53,9 +53,9 @@
  * (an unplugged calculator) and must not be mistaken for a quiet wire. */
 #define CX2_IDLE (-1)
 
-/* A Stream message carries a payload of at most TIU_NN_MAX_PAYLOAD, so a whole
- * Link frame always fits one message with room to spare. */
-#define CX2_STREAM_MAX ((size_t)TIU_NN_MAX_PAYLOAD)
+/* What the host will put in one Stream message: a whole Link frame, which is
+ * a 16-byte header, a 4-byte big-data length and at most 1440 payload bytes. */
+#define CX2_STREAM_MAX 1460u
 
 /* Largest message on the wire: a full header plus a full payload. */
 #define CX2_MSG_MAX ((size_t)TIU_NN_HDR + (size_t)TIU_NN_MAX_PAYLOAD)
@@ -82,7 +82,7 @@ static void trace_msg(const char *dir, const tiu_nn_hdr *h, const uint8_t *pl, s
     fprintf(stderr, "%s svc=%02x %02x->%02x req=%02x seq=%u len=%zu ", dir,
             (unsigned)h->service, (unsigned)h->src, (unsigned)h->dest,
             (unsigned)h->req_ack, (unsigned)h->seqno, n);
-    for (i = 0; i < n && i < 24; i++) fprintf(stderr, "%02x", pl[i]);
+    for (i = 0; i < n && i < 32; i++) fprintf(stderr, "%02x", pl[i]);
     if (n > 24) fputs("..", stderr);
     fputc('\n', stderr);
 }
@@ -127,6 +127,9 @@ struct tiu_cx2 {
     uint16_t seq;  /* sequence number of the next message we send */
     bool live;     /* the calculator has asked for the time */
     cx2_queue q;   /* payloads waiting for tiu_cx2_read */
+    /* Always a whole message wide: asking for less than the device has queued
+     * makes the USB stack report an overflow instead of handing the bytes over,
+     * which is how a screenshot transfer died at the first big chunk. */
     uint8_t rx[CX2_MSG_MAX]; /* bytes read off the wire, not yet a message */
     size_t rx_len;
     uint8_t tx[CX2_MSG_MAX]; /* scratch for the message being encoded */
@@ -381,13 +384,7 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
             }
         }
 
-        if (c->rx_len == sizeof c->rx) {
-            memmove(c->rx, c->rx + 1, c->rx_len - 1);
-            c->rx_len--;
-            continue;
-        }
-
-        rc = c->ops->read(c->ctx, c->rx + c->rx_len, sizeof c->rx - c->rx_len, &got);
+        rc = c->ops->read(c->ctx, c->rx + c->rx_len, CX2_MSG_MAX, &got);
         if (rc != TIU_OK) return rc;    /* the transport says what actually broke */
         if (got == 0) return CX2_IDLE;      /* nothing arrived: a quiet wire */
         if (got > sizeof c->rx - c->rx_len) {

@@ -24,6 +24,7 @@
 #include "common/endian.h"
 #include "common/err.h"
 #include "dev/cx2.h"
+#include "dev/link.h"
 #include "dev/navnet.h"
 #include "dev/transport.h"
 
@@ -462,14 +463,19 @@ static void test_stream_during_ack_wait(void) {
     tiu_mock_reset();
 }
 
-/* One Stream message carries at most 1472 payload bytes, 1484 on the wire. */
+/* One Stream message carries one Link frame at most: a 16-byte header, the
+   4-byte big-data length and 1440 payload bytes, so 1460.  A NavNet message on
+   the wire is 12 bytes more than that, which is what h.length counts. */
+#define MAX_STREAM ((size_t)TIU_LINK_HDR + 4u + (size_t)TIU_LINK_MAX_BIG)
+
 static void test_write_size_limit(void) {
     tiu_cx2 *c = live_dev();
     size_t base = tiu_mock_sent()->len;
-    size_t most = (size_t)TIU_NN_MAX_PAYLOAD;
-    static uint8_t big[TIU_NN_MAX_PAYLOAD + 1];
+    size_t most = MAX_STREAM;
+    static uint8_t big[MAX_STREAM + 1];
     size_t n;
 
+    CHECK(MAX_STREAM == 1460, "the largest Link frame is 1460 bytes");
     memset(big, 0x5A, sizeof big);
     CHECK(tiu_cx2_write(c, big, most + 1) != TIU_OK, "one byte over one message fails");
     CHECK(tiu_mock_sent()->len == base, "and nothing is written");
@@ -482,8 +488,8 @@ static void test_write_size_limit(void) {
         CHECK(g_msg[0].plen == most, "the payload is the full size");
         CHECK(g_msg[0].plen == most && memcmp(g_msg[0].pl, big, most) == 0,
               "the full-size payload rides verbatim");
-        CHECK(g_msg[0].h.length == TIU_NN_HDR + TIU_NN_MAX_PAYLOAD,
-              "1484 bytes on the wire");
+        CHECK(g_msg[0].h.length == TIU_NN_HDR + MAX_STREAM,
+              "a 12-byte header plus 1460 bytes on the wire");
     }
 
     tiu_cx2_close(c);

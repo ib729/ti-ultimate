@@ -343,8 +343,8 @@ static void test_length_errors(void) {
     CHECK(tiu_nn_decode(g_msg, total - 1, &back, &pay, &plen, &used) == TIU_E_FORMAT,
           "one byte short of the declared length is rejected");
 
-    /* A sealed 1485-byte message: the sum is right, the payload is over the cap
-       (1473 > 1472), so the cap alone must reject it.  csum 0x7C05 for the LCG
+    /* A sealed 4109-byte message: the sum is right, the payload is over the cap
+       (4097 > 4096), so the cap alone must reject it.  csum 0x87EB for the LCG
        payload. */
     {
         size_t big = (size_t)TIU_NN_HDR + TIU_NN_MAX_PAYLOAD + 1;
@@ -360,14 +360,14 @@ static void test_length_errors(void) {
         g_msg[7] = (uint8_t)(big & 0xFF);
         g_msg[8] = 0x00;
         g_msg[9] = 0x01;
-        g_msg[10] = 0x7C;
-        g_msg[11] = 0x05;
+        g_msg[10] = 0x87;
+        g_msg[11] = 0xEB;
         memcpy(g_msg + TIU_NN_HDR, g_payload, TIU_NN_MAX_PAYLOAD + 1);
-        CHECK(big == 1485, "the oversized message is 1485 bytes");
+        CHECK(big == 4109, "the oversized message is 4109 bytes");
         CHECK(tiu_nn_checksum(g_msg, big) == 0xFFFF,
               "the oversized message has a correct csum");
         CHECK(tiu_nn_decode(g_msg, big, &back, &pay, &plen, &used) == TIU_E_FORMAT,
-              "a 1473-byte payload is rejected even with a correct csum");
+              "a 4097-byte payload is rejected even with a correct csum");
     }
 }
 
@@ -414,9 +414,9 @@ static void test_encode_refusals(void) {
           "a zero-length payload may be NULL");
 
     total = (size_t)TIU_NN_HDR + TIU_NN_MAX_PAYLOAD;
-    CHECK(total == 1484, "the largest message is 1484 bytes");
+    CHECK(total == 4108, "the largest message is 4108 bytes");
     CHECK(tiu_nn_encode(&h, g_payload, TIU_NN_MAX_PAYLOAD, g_msg, total) == total,
-          "the largest payload fits in exactly 1484 bytes");
+          "the largest payload fits in exactly 4108 bytes");
     CHECK(tiu_nn_encode(&h, g_payload, TIU_NN_MAX_PAYLOAD, g_msg, total - 1) == 0,
           "one byte short of the largest message fails");
     CHECK(tiu_nn_encode(&h, g_payload, TIU_NN_MAX_PAYLOAD + 1, g_msg, sizeof g_msg) == 0,
@@ -435,7 +435,7 @@ int main(void) {
     test_roundtrip(1, 0x7AB7);
     test_roundtrip(5, 0xD09A);
     test_roundtrip(300, 0x9FE8);
-    test_roundtrip(TIU_NN_MAX_PAYLOAD, 0x46D4);
+    test_roundtrip(TIU_NN_MAX_PAYLOAD, 0x39BA);
     test_corruption();
     test_length_errors();
     test_trailing_bytes();
