@@ -19,8 +19,8 @@
 #include "common/str.h"
 #include "common/zio.h"
 #include "crypto/m13.h"
-#include "tixc/tixc.h"
 #include "tns/zipw.h"
+#include "tns/container.h"
 #include "tns/decode.h"
 #include <dirent.h>
 #include <stdio.h>
@@ -31,7 +31,6 @@
 
 #define TIU_CREATE_MAX_NAME 256
 #define TIU_PATHMAX 4096
-#define TIU_TNS_VERSION_DEFAULT 0x0900u
 /* Counter seed stamped into a freshly encrypted document. Read back from a
  * real container (tns-tool-wasm/convert/plantilla.tns, method-13 header). */
 
@@ -156,48 +155,6 @@ static void dos_stamp(const char *path, uint16_t *dos_time, uint16_t *dos_date) 
         return;
     }
     tiu_zip_now(dos_time, dos_date);
-}
-
-/* A method-13 body is the TIXC token stream of the document XML, raw-deflated,
- * then encrypted behind a 40-byte TIEN header. Tokenise here -- the encoder is
- * a transform, not a tokeniser -- and let the decoder arbitrate: if our payload
- * decodes, the body really is a token stream and we are done. Only when it does
- * not do we assume the encoder applies the token layer itself and hand it the
- * plain XML. A body that cannot be decoded at all is not written. */
-static int build_doc_payload(const tiu_buf *xml, const tiu_m13_header *h, tiu_buf *payload) {
-    tiu_buf tixc, probe;
-    int rc;
-
-    tiu_buf_init(&tixc);
-    tiu_buf_init(&probe);
-
-    rc = tiu_tixc_encode(xml->data, xml->len, &tixc);
-    if (rc == TIU_OK && tixc.len == 0) {
-        tiu_error_set(TIU_E_FORMAT, "tixc: empty token stream");
-        rc = TIU_E_FORMAT;
-    }
-    if (rc != TIU_OK) {
-        /* Without a token stream there is no method-13 body, and the caller
-         * wants to see why the tokeniser refused the document. */
-        tiu_buf_free(&tixc);
-        tiu_buf_free(&probe);
-        return rc;
-    }
-    rc = tiu_m13_encode(tixc.data, tixc.len, h, payload);
-    if (rc == TIU_OK && tiu_m13_decode(payload->data, payload->len, &probe) == TIU_OK) goto done;
-    tiu_buf_free(payload);
-    tiu_buf_init(payload);
-    tiu_buf_reset(&probe);
-    rc = tiu_m13_encode(xml->data, xml->len, h, payload);
-    if (rc == TIU_OK && tiu_m13_decode(payload->data, payload->len, &probe) != TIU_OK) {
-        tiu_error_set(TIU_E_FORMAT, "cannot build a method-13 body: the encoder output does not decode");
-        rc = TIU_E_FORMAT;
-    }
-
-done:
-    tiu_buf_free(&tixc);
-    tiu_buf_free(&probe);
-    return rc;
 }
 
 /* ---------------------------------------------------------------- manifest */
@@ -827,7 +784,7 @@ static int build_container(const char *dir, const src_entry *src, size_t n, uint
             } else {
                 rc = tiu_m13_default_header(&h, tiu_tns_new_seed());
             }
-            if (rc == TIU_OK) rc = build_doc_payload(&plain, &h, &bufs[i]);
+            if (rc == TIU_OK) rc = tiu_tns_build_doc_payload(plain.data, plain.len, &h, &bufs[i]);
             items[i].crc32 = tiu_crc32(plain.data, plain.len);
             items[i].usize = (uint32_t)plain.len;
         } else if (src[i].method == 8) {
