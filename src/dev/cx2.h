@@ -18,6 +18,12 @@
 
 typedef struct tiu_cx2 tiu_cx2;
 
+/* USB product id of a CX II; the classic TI-Nspire and CX are 0xE012.  It lives
+   here so the bus walk and the session read one value: if the two ever disagree
+   a CX II silently gets the classic byte layer and the first symptom is a frame
+   magic error nowhere near the product id. */
+#define TIU_NN_PID_CX2 0xE022
+
 /* Wraps an already opened transport.  Does not talk to the device. */
 int  tiu_cx2_open(tiu_cx2 **out, const tiu_transport_ops *ops, void *ctx);
 void tiu_cx2_close(tiu_cx2 *c);

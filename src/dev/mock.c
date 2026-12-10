@@ -86,10 +86,9 @@ static int mock_read(void *ctx, void *buf, size_t len, size_t *got) {
         return TIU_E_USAGE;
     }
     if (!g_head) {
-        /* The queue is empty: no peer byte ever arrives. Reported as a device
-         * error so a receive loop cannot spin on a zero-length read. */
-        tiu_error_set(TIU_E_DEVICE, "mock: read with no response queued");
-        return TIU_E_DEVICE;
+        /* The queue is empty: no peer byte ever arrives.  That is an idle wire,
+         * not a failure, so a caller can tell silence from a broken transport. */
+        return TIU_OK;
     }
 
     n = g_head->len - g_head->off;

@@ -45,9 +45,6 @@
 #define TIU_HOST_ADDR 0x6400
 #define TIU_DEV_ADDR  0x6401
 
-/* USB product id of the one model that tunnels its Link frames. */
-#define TIU_PID_CX2 0xE022
-
 #define TIU_ACK_FLAG 0x0A
 
 /* One frame plus the big-data escape. */
@@ -122,7 +119,8 @@ static int sk_read_exact(tiu_session *s, void *dst, size_t n, bool *idle) {
     while (done < n) {
         size_t got = 0;
         int rc = wire_read(s, p + done, n - done, &got);
-        if (rc != 0 || got == 0) {
+        if (rc != 0) return rc;         /* a broken wire is not a quiet one */
+        if (got == 0) {
             if (done == 0) {
                 *idle = true;
                 return TIU_OK;
@@ -472,6 +470,7 @@ static int sk_handshake(tiu_session *s) {
    transport that cannot name one, keeps the classic wire. */
 static int sk_cx2_up(tiu_session *s) {
     uint16_t vid = 0, pid = 0;
+    int rc;
 
     if (!s->ops->ids) return TIU_OK;
     if (s->ops->ids(s->ctx, &vid, &pid) != 0) {
@@ -479,17 +478,17 @@ static int sk_cx2_up(tiu_session *s) {
         tiu_error_clear();
         return TIU_OK;
     }
-    if (pid != TIU_PID_CX2) return TIU_OK;
-    if (tiu_cx2_open(&s->nn, s->ops, s->ctx) != 0) {
+    if (pid != TIU_NN_PID_CX2) return TIU_OK;
+    rc = tiu_cx2_open(&s->nn, s->ops, s->ctx);
+    if (rc != TIU_OK) {
         s->nn = NULL;
-        tiu_error_set(TIU_E_DEVICE, "cx ii: cannot open the navnet tunnel");
-        return TIU_E_DEVICE;
+        return rc;   /* the tunnel names what went wrong; say that, not "device" */
     }
-    if (tiu_cx2_ready(s->nn) != 0) {
+    rc = tiu_cx2_ready(s->nn);
+    if (rc != TIU_OK) {
         tiu_cx2_close(s->nn);
         s->nn = NULL;
-        tiu_error_set(TIU_E_DEVICE, "cx ii: navnet bring-up did not complete");
-        return TIU_E_DEVICE;
+        return rc;
     }
     s->cx2 = 1;
     return TIU_OK;

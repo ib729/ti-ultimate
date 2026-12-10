@@ -3,6 +3,7 @@
    transport simply does not exist and callers report that hardware support was
    not compiled in. */
 #include "dev/transport.h"
+#include "dev/cx2.h"
 
 #ifdef TIU_HAVE_LIBUSB
 
@@ -24,7 +25,7 @@
    session layer decides which wire runs on top of the bytes. */
 #define TIU_USB_VID         0x0451
 #define TIU_USB_PID_CLASSIC 0xE012
-#define TIU_USB_PID_CX2     0xE022
+#define TIU_USB_PID_CX2     TIU_NN_PID_CX2
 
 /* The device offers one configuration (bus powered, 100 mA) so its value is a
    format fact. The interface is *not* a format fact: recovery firmware may
@@ -34,10 +35,12 @@
 
 /* The device answers a fresh command within a second or two, but it can be busy
    finishing a previous transfer, so the first bulk read of a request gets a
-   generous window. Chunks that continue an already-started transfer only have
-   to prove the device has not stalled. */
+   generous window.  Chunks that continue an already-started transfer only have
+   to prove the device has not stalled, and a short read is harmless: every
+   caller loops, so a tight window costs extra reads instead of lost bytes and
+   keeps a one-second wait off the end of every message. */
 #define TIU_USB_FIRST_READ_MS 10000u
-#define TIU_USB_CHUNK_MS      1000u
+#define TIU_USB_CHUNK_MS      50u
 #define TIU_USB_WRITE_MS      10000u
 
 typedef struct {
@@ -346,8 +349,10 @@ static int usb_read(void *ctx, void *buf, size_t len, size_t *got) {
             if (have > 0) {
                 break;                      /* keep the bytes that did arrive */
             }
-            tiu_error_set(TIU_E_DEVICE, "device did not answer within %u ms", timeout);
-            return TIU_E_DEVICE;
+            /* A quiet wire is not a failure: the calculator speaks when it is
+               ready, and a caller that wants to poll needs to tell silence from
+               a broken cable. */
+            break;
         }
         if (rc == LIBUSB_ERROR_NO_DEVICE) {
             tiu_error_set(TIU_E_DEVICE, "device was unplugged");

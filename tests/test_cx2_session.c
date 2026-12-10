@@ -451,7 +451,7 @@ static void test_unframed_link_is_rejected(void) {
 
     CHECK(tiu_session_open(&s) != TIU_OK);
     CHECK(s == NULL);
-    CHECK(strstr(tiu_error_str(), "navnet") != NULL);
+    CHECK(strstr(tiu_error_str(), "cx2:") != NULL);
     CHECK(tiu_mock_sent()->len == 0);   /* nothing was worth answering */
 
     tiu_mock_reset();

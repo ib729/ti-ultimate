@@ -330,8 +330,11 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
         }
 
         rc = c->ops->read(c->ctx, c->rx + c->rx_len, sizeof c->rx - c->rx_len, &got);
-        if (rc != TIU_OK || got == 0 || got > sizeof c->rx - c->rx_len) {
-            return TIU_E_DEVICE; /* nothing on the wire right now */
+        if (rc != TIU_OK) return rc;    /* the transport says what actually broke */
+        if (got == 0) return TIU_E_DEVICE;  /* nothing on the wire yet: idle */
+        if (got > sizeof c->rx - c->rx_len) {
+            tiu_error_set(TIU_E_IO, "cx2: transport returned more bytes than asked");
+            return TIU_E_IO;
         }
         c->rx_len += got;
     }
@@ -475,7 +478,7 @@ int tiu_cx2_read(tiu_cx2 *c, void *buf, size_t cap, size_t *got) {
         rc = pump(c, &ev);
         if (rc != TIU_OK) {
             if (rc != TIU_E_DEVICE) return rc; /* not an idle wire */
-            continue;
+            break;  /* the caller polls; retrying here only multiplies the wait */
         }
         if (c->q.len > 0) {
             if (got) *got = queue_take(c, buf, cap);

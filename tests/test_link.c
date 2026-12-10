@@ -498,8 +498,8 @@ static void test_mock_transport(void) {
     CHECK(mock->read(ctx, buf, sizeof buf, &got) == TIU_OK, "the rest of the second chunk");
     CHECK(got == 1 && buf[0] == C2[2], "the remainder of the chunk is one byte");
     got = 99;
-    CHECK(mock->read(ctx, buf, sizeof buf, &got) == TIU_E_DEVICE, "a read on an empty queue fails");
-    CHECK(got == 0, "a failed read reports zero bytes");
+    CHECK(mock->read(ctx, buf, sizeof buf, &got) == TIU_OK, "a read on an empty queue is an idle wire");
+    CHECK(got == 0, "an idle read reports zero bytes");
     CHECK(mock->read(ctx, NULL, 4, &got) == TIU_E_USAGE, "a read into nothing fails");
 
     /* writes accumulate in the log, in order */
@@ -550,7 +550,8 @@ static void test_mock_transport(void) {
     CHECK(mock->open(&ctx) == TIU_OK, "reopen the mock");
     CHECK(tiu_mock_queue_response(C1, sizeof C1) == TIU_OK, "queue a chunk before reset");
     tiu_mock_reset();
-    CHECK(mock->read(ctx, buf, sizeof buf, &got) == TIU_E_DEVICE, "reset drops queued responses");
+    CHECK(mock->read(ctx, buf, sizeof buf, &got) == TIU_OK && got == 0,
+          "reset drops queued responses");
     mock->close(ctx);
     tiu_mock_reset();
 }
