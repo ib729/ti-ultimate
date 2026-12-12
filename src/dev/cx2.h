@@ -32,10 +32,18 @@ void tiu_cx2_close(tiu_cx2 *c);
    step of its own bring-up.  Returns TIU_OK once the tunnel is live. */
 int  tiu_cx2_ready(tiu_cx2 *c);
 
-/* Sends buf as one Stream message and waits for its ack.  Bytes the calculator
-   sends while the host waits are queued for a later tiu_cx2_read, not dropped.
-   Fails when buf does not fit one message. */
+/* Sends buf as one Stream message and waits for its ack.  An ack can be lost on
+   the way back, so a wire that stays quiet instead of acknowledging gets the
+   very same message again on the very same sequence number, at most twice.
+   Bytes the calculator sends while the host waits are queued for a later
+   tiu_cx2_read, not dropped.  Fails when buf does not fit one message. */
 int  tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n);
+
+/* How many tunnelled bytes are already queued.  A read on a non-zero count comes
+   back without waiting for the wire, so this is how a caller decides whether
+   the calculator has said anything yet without spending a transport timeout on
+   the question. */
+size_t tiu_cx2_queued(const tiu_cx2 *c);
 
 /* Hands back the next tunnelled bytes, waiting for them if it has to and
    answering whatever the calculator asks meanwhile.  Contract matches a

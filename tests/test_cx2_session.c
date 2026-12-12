@@ -45,8 +45,14 @@
  * only path through sk_free that has to release the tunnel and the transport
  * together, so the mock counts its closes and the test insists on exactly one.
  *
- * Nothing here is a stand-in for a module: session.c, cx2.c, navnet.c, link.c
- * and mock.c are the real ones.
+ * The last three cases run the whole OS transfer ("ti dev sendos") over the same
+ * mock: 1439 image bytes per 0x05 packet, a verdict that overtakes the Stream ack
+ * of the packet that earned it, a Stream ack that never arrives and the two
+ * retransmits it earns, a refusal in mid-flight, and 06 64 -> 06 65 as the only
+ * completion.
+ *
+ * Nothing here is a stand-in for a module: session.c, cx2.c, navnet.c, link.c,
+ * cmd_sendos.c and mock.c are the real ones.
  */
 #include "common/buf.h"
 #include "common/endian.h"
@@ -58,7 +64,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define HOST_ADDR 0x6400
 #define DEV_ADDR  0x6401
@@ -82,9 +90,10 @@ static const uint8_t PING_PROBE[] = { 0x00, 'p', 'i', 'n', 'g', 0x00 };
 static const uint8_t LOGIN_CALL[] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x00 };
 static const uint8_t LOGIN_DROP[] = { 0x80, 0x00 };
 
-/* Host messages the longest conversation needs: four handshake replies, then one
- * per Link frame the host sends. */
-#define MSG_MAX 16
+/* Host messages the longest conversation needs: the tunnel bring-up, then one
+ * per host message, plus the frames the calculator pushes.  The OS transfer is
+ * the long one, so this is sized for it. */
+#define MSG_MAX 48
 
 /* The words mock.c puts on an injected read failure, so a check can tell "the
    session passed them on" from "the session wrote its own". */
@@ -262,7 +271,7 @@ static void calc_discovery(calculator *c, uint8_t service, uint8_t req_ack,
 static void calc_frame(calculator *c, uint16_t src_addr, uint16_t dst_addr,
                        uint16_t src_sid, uint16_t dst_sid, uint8_t ack, uint8_t seq,
                        const void *data, size_t n) {
-    uint8_t frame[TIU_LINK_HDR + TIU_LINK_MAX_BIG];
+    uint8_t frame[TIU_LINK_HDR + 4 + TIU_LINK_MAX_BIG];
     tiu_link_hdr h;
     size_t len;
 
@@ -699,12 +708,14 @@ static void test_failed_handshake_releases_everything(void) {
        tunnel structs is invisible from here; a double close is not. */
     CHECK(tiu_mock_closes() == 1);
 
-    /* The tunnel really was live when the handshake gave up: the four handshake
-       replies, then the assignment as a Stream message nobody ever acked. */
+    /* The tunnel really was live when the handshake gave up: the five handshake
+       replies, then the assignment as a Stream message nobody ever acked - three
+       times, because an unacked Stream frame is retransmitted twice on the same
+       sequence number before the write gives up. */
     log = tiu_mock_sent();
     n = tunnel_msgs(log, v, MSG_MAX);
-    CHECK(n == 6);
-    if (n == 6) {
+    CHECK(n == 8);
+    if (n == 8) {
         CHECK(v[0].h.service == TIU_NN_SVC_ADDR);
         CHECK(v[1].h.service == TIU_NN_SVC_ADDR);
         CHECK(v[2].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK));
@@ -714,18 +725,369 @@ static void test_failed_handshake_releases_everything(void) {
         CHECK(v[5].h.seqno == 4);                  /* after those four replies */
         CHECK(frame_of(v[5].pl, v[5].plen, &f));
         CHECK_FRAME(&f, &CX2_WIRE[0]);             /* the assignment, and nothing else */
+        CHECK(v[6].h.service == TIU_NN_SVC_STREAM && v[6].h.seqno == 4);
+        CHECK(v[7].h.service == TIU_NN_SVC_STREAM && v[7].h.seqno == 4);
+        CHECK(v[6].plen == v[5].plen && v[7].plen == v[5].plen);
+        CHECK(v[6].plen == v[5].plen && memcmp(v[6].pl, v[5].pl, v[5].plen) == 0);
+        CHECK(v[7].plen == v[5].plen && memcmp(v[7].pl, v[5].pl, v[5].plen) == 0);
     }
 
     tiu_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
+/* 6. "ti dev sendos" on a CX II: 1439-byte data packets, verdicts     */
+/*    that overtake the Stream ack, a lost ack with its retransmit, a  */
+/*    refusal in mid-flight and the 06 64 -> 06 65 completion.         */
+
+/* The service ids and host ids the session hands out on the way: two link
+ * frames reach the calculator, so 0x8001 is the echo service, 0x8002 the device
+ * info service the preflight reads, and 0x8003 the OS service. */
+#define SID_INFO 0x4020
+#define SID_OS   0x4080
+#define HOST_SID_2 0x8002
+#define HOST_SID_3 0x8003
+
+/* The largest image chunk a CX II packet carries: its 1440-byte Link payload
+ * less the 0x05 opcode byte. */
+#define OS_CHUNK_CX2 1439u
+
+int tiu_cmd_dev_sendos(int argc, char **argv);
+
+/* device-info command 03 on a CX II CAS: the document extension, then the OS
+ * one, which is what decides the packet size. */
+static const uint8_t EXT_TCO2[] = { 0x03, '.', 't', 'n', 's', 0x00,
+                                    '.', 't', 'c', 'o', '2', 0x00 };
+static const uint8_t BEGIN_OK[1] = { 0x04 };
+static const uint8_t VERDICT_OK[2] = { 0xFF, 0x00 };
+static const uint8_t REFUSED[2] = { 0xFF, 0x04 };
+static const uint8_t PCT_100[2] = { 0x06, 0x64 };
+static const uint8_t PCT_101[2] = { 0x06, 0x65 };
+
+/* The 110-byte descriptor record, laid out the way session.c reads it. */
+static void info_record(uint8_t *rec, uint8_t run_level, uint8_t battery, uint8_t hw_type) {
+    memset(rec, 0, 110);
+    rec[0] = 0x01;              /* the echoed command byte */
+    rec[1 + 32] = battery;      /* percentage, 0x7F for "fine" */
+    rec[1 + 34] = 0;            /* not charging */
+    rec[1 + 53] = run_level;    /* 2: the OS, not boot code */
+    rec[1 + 64] = hw_type;
+}
+
+/* One payload frame from the calculator, plus the Link acknowledgement the host
+ * owes it: the host answers every frame it reads, and that answer is a Stream
+ * message of its own, so its Stream ack has to be queued behind it too. */
+static void script_reply(calculator *c, uint16_t dev_sid, uint16_t host_sid,
+                         const void *reply, size_t n) {
+    calc_frame(c, DEV_ADDR, HOST_ADDR, dev_sid, host_sid, 0, 1, reply, n);
+    calc_ack_next(c);
+}
+
+/* The descriptor round trips the preflight reads before anything is sent: the
+ * info record, the name, and the extension answer that names the bundle family.
+ * The echo service is retired in front of them. */
+static void script_preflight(calculator *c, const void *ext, size_t extn) {
+    static const uint8_t name[] = { 0x02, 'T', 'I', '-', 'N', 's', 'p', 'i', 'r', 'e', 0x00 };
+    uint8_t rec[110];
+
+    info_record(rec, 2, 0x7F, 0x0E);
+    calc_ack_next(c);                                   /* the echo service retired */
+    calc_ack_next(c);                                   /* device info, command 0x01 */
+    script_reply(c, SID_INFO, HOST_SID_2, rec, sizeof rec);
+    calc_ack_next(c);                                   /* the name, command 0x02 */
+    script_reply(c, SID_INFO, HOST_SID_2, name, sizeof name);
+    calc_ack_next(c);                                   /* the extensions, command 0x03 */
+    script_reply(c, SID_INFO, HOST_SID_2, ext, extn);
+}
+
+/* The begin packet and the 04 it earns, with the service switch in front. */
+static void script_begin(calculator *c) {
+    calc_ack_next(c);                                   /* the info service retired */
+    calc_ack_next(c);                                   /* the begin packet */
+    script_reply(c, SID_OS, HOST_SID_3, BEGIN_OK, sizeof BEGIN_OK);
+}
+
+/* One data packet and, when there is one, the verdict the calculator has for it.
+ * A CX II can have that verdict queued in front of the Stream ack of the very
+ * packet that earned it, which is what reply_first models. */
+static void script_chunk(calculator *c, bool reply_first, const void *reply, size_t rn) {
+    if (reply && reply_first)
+        calc_frame(c, DEV_ADDR, HOST_ADDR, SID_OS, HOST_SID_3, 0, 1, reply, rn);
+    calc_ack_next(c);                                   /* the data packet */
+    if (reply && !reply_first)
+        calc_frame(c, DEV_ADDR, HOST_ADDR, SID_OS, HOST_SID_3, 0, 1, reply, rn);
+    if (reply) calc_ack_next(c);                        /* the host's ack of it */
+}
+
+/* A bundle on disk, so the command's own local checks run for real. */
+static char g_dir[] = "/tmp/ti-cx2-sendos-XXXXXX";
+static tiu_buf g_img;
+
+static int make_image(size_t size_bytes) {
+    size_t i;
+
+    tiu_buf_free(&g_img);
+    if (tiu_buf_reserve(&g_img, size_bytes) != TIU_OK) return 0;
+    for (i = 0; i < size_bytes; i++) g_img.data[i] = (uint8_t)(i * 7 + 3);
+    g_img.len = size_bytes;
+    return 1;
+}
+
+static int write_bundle(const char *name, char *path, size_t cap) {
+    FILE *f;
+    int rc;
+
+    snprintf(path, cap, "%s/%s", g_dir, name);
+    f = fopen(path, "wb");
+    if (!f) return 0;
+    if (fwrite(g_img.data, 1, g_img.len, f) != g_img.len) {
+        fclose(f);
+        return 0;
+    }
+    rc = (fclose(f) == 0);
+    return rc;
+}
+
+/* Runs one forced send with its stdout thrown away: the receipt has its own
+ * tests, and here the wire is what matters. */
+static int run_sendos(const char *path) {
+    char *argv[3];
+    uint8_t sink[256];
+    int fds[2], saved, rc;
+    ssize_t got;
+
+    argv[0] = (char *)path;
+    argv[1] = (char *)"-f";
+    argv[2] = NULL;
+    if (pipe(fds) != 0) {
+        checks++;
+        fails++;
+        printf("FAIL: cannot capture stdout\n");
+        return -1;
+    }
+    fflush(stdout);
+    saved = dup(STDOUT_FILENO);
+    if (saved < 0 || dup2(fds[1], STDOUT_FILENO) < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+    close(fds[1]);
+    rc = tiu_cmd_dev_sendos(2, argv);
+    fflush(stdout);
+    dup2(saved, STDOUT_FILENO);
+    close(saved);
+    while ((got = read(fds[0], sink, sizeof sink)) > 0) { }
+    close(fds[0]);
+    return rc;
+}
+
+/* One data packet the host pointed at the OS service, with the Stream message
+ * that carried it: dst_sid 0x4080, no ack byte, and the opcode first. */
+typedef struct {
+    size_t     msg;
+    wire_frame f;
+} os_packet;
+
+static size_t os_packets(const wire_msg *v, size_t n, uint8_t opcode, os_packet *out,
+                         size_t cap) {
+    size_t i, seen = 0;
+
+    for (i = 0; i < n; i++) {
+        wire_frame f;
+
+        if (v[i].h.service != TIU_NN_SVC_STREAM) continue;
+        if (!frame_of(v[i].pl, v[i].plen, &f)) continue;
+        if (f.hd.dst_sid != SID_OS || f.hd.ack != 0 || f.hd.src_sid == SID_DROP) continue;
+        if (f.len < 1 || f.data[0] != opcode) continue;
+        if (seen < cap) {
+            out[seen].msg = i;
+            out[seen].f = f;
+        }
+        seen++;
+    }
+    return seen;
+}
+
+/* The happy path: 1439 image bytes per packet (1440 in one Stream message), the
+ * header verdict queued in front of the Stream ack that triggered it, then 06 64
+ * -> 06 65 as the only completion. */
+static void test_cx2_sendos_chunks(void) {
+    static uint8_t want[1 + OS_CHUNK_CX2];
+    calculator c;
+    wire_msg v[MSG_MAX];
+    os_packet pkt[4];
+    char path[128];
+    size_t n, packets;
+
+    if (!make_image(2 * OS_CHUNK_CX2 + 10) || !write_bundle("bundle.tco2", path, sizeof path)) {
+        checks++;
+        fails++;
+        printf("FAIL: cannot write the test bundle\n");
+        return;
+    }
+    use_mock();
+    tiu_mock_set_pid(PID_CX2);
+    c = build_cx2(false);                    /* tunnel up, Link handshake inside it */
+    script_preflight(&c, EXT_TCO2, sizeof EXT_TCO2);
+    script_begin(&c);
+    script_chunk(&c, true, VERDICT_OK, sizeof VERDICT_OK);   /* FF 00 before the ack */
+    script_chunk(&c, false, NULL, 0);        /* the rest draws no reply at all */
+    script_chunk(&c, false, NULL, 0);
+    script_reply(&c, SID_OS, HOST_SID_3, PCT_100, sizeof PCT_100);
+    script_reply(&c, SID_OS, HOST_SID_3, PCT_101, sizeof PCT_101);
+    calc_ack_next(&c);                       /* and the OS service retired on close */
+
+    {
+        int rc = run_sendos(path);
+        if (rc != TIU_OK) printf("  last error: %s\n", tiu_error_str());
+        CHECK(rc == TIU_OK);
+    }
+    CHECK(tiu_mock_closes() == 1);
+
+    n = tunnel_msgs(tiu_mock_sent(), v, MSG_MAX);
+    packets = os_packets(v, n, 0x05, pkt, 4);
+    /* Three packets: 1439 + 1439 + the 10 bytes left, never 253-byte ones. */
+    CHECK(packets == 3);
+    if (packets == 3) {
+        /* Each full packet is a whole 1440-byte Link payload in a single Stream
+         * message: big-data framing with the 4-byte length, 1472 bytes on the
+         * wire. */
+        want[0] = 0x05;
+        memcpy(want + 1, g_img.data, OS_CHUNK_CX2);
+        CHECK(pkt[0].f.len == 1 + OS_CHUNK_CX2);
+        CHECK(pkt[0].f.hd.data_size == 0xFF);
+        check_bytes(pkt[0].f.data, pkt[0].f.len, want, 1 + OS_CHUNK_CX2,
+                    "the first data packet", __LINE__);
+        CHECK(v[pkt[0].msg].h.length
+              == TIU_NN_HDR + TIU_LINK_HDR + 4 + 1 + OS_CHUNK_CX2);
+
+        memcpy(want + 1, g_img.data + OS_CHUNK_CX2, OS_CHUNK_CX2);
+        CHECK(pkt[1].f.len == 1 + OS_CHUNK_CX2);
+        CHECK(pkt[1].f.hd.data_size == 0xFF);
+        check_bytes(pkt[1].f.data, pkt[1].f.len, want, 1 + OS_CHUNK_CX2,
+                    "the second data packet", __LINE__);
+
+        /* The tail is small framing again: 11 bytes is under the 255-byte
+         * threshold, so no big-data escape fits here. */
+        memcpy(want + 1, g_img.data + 2 * OS_CHUNK_CX2, 10);
+        CHECK(pkt[2].f.len == 11);
+        CHECK(pkt[2].f.hd.data_size == 11);
+        check_bytes(pkt[2].f.data, pkt[2].f.len, want, 11, "the last data packet", __LINE__);
+    }
+
+    /* The begin packet announces the whole bundle, big-endian. */
+    packets = os_packets(v, n, 0x03, pkt, 4);
+    CHECK(packets == 1);
+    if (packets == 1) {
+        static const uint8_t want_begin[5] = { 0x03, 0x00, 0x00, 0x0B, 0x48 };
+        CHECK_BYTES(pkt[0].f.data, pkt[0].f.len, want_begin, sizeof want_begin);
+    }
+    tiu_mock_reset();
+}
+
+/* A refusal in mid-flight.  FF 04 arrives in front of the Stream ack of the
+ * second data packet, so it is the packet just written that is refused: nothing
+ * follows it, and the command ends on a device error with the link closed. */
+static void test_cx2_sendos_refusal(void) {
+    calculator c;
+    wire_msg v[MSG_MAX];
+    os_packet pkt[4];
+    char path[128];
+    size_t n, packets;
+
+    if (!make_image(2 * OS_CHUNK_CX2 + 10) || !write_bundle("bundle.tco2", path, sizeof path)) {
+        checks++;
+        fails++;
+        printf("FAIL: cannot write the test bundle\n");
+        return;
+    }
+    use_mock();
+    tiu_mock_set_pid(PID_CX2);
+    c = build_cx2(false);
+    script_preflight(&c, EXT_TCO2, sizeof EXT_TCO2);
+    script_begin(&c);
+    script_chunk(&c, false, VERDICT_OK, sizeof VERDICT_OK);  /* the header is accepted */
+    script_chunk(&c, true, REFUSED, sizeof REFUSED);         /* FF 04 before its ack */
+
+    CHECK(run_sendos(path) == TIU_E_DEVICE);
+    CHECK(tiu_mock_closes() == 1);
+
+    n = tunnel_msgs(tiu_mock_sent(), v, MSG_MAX);
+    packets = os_packets(v, n, 0x05, pkt, 4);
+    /* Two packets went out and not three: nothing follows a refusal. */
+    CHECK(packets == 2);
+    tiu_mock_reset();
+}
+
+/* The other CX II habit: the Stream ack of a data packet is lost.  The write
+ * repeats the identical frame on the identical sequence number, twice, and then
+ * gives up instead of looping; no packet after it is ever written. */
+static void test_cx2_sendos_lost_ack(void) {
+    calculator c;
+    wire_msg v[MSG_MAX];
+    os_packet pkt[8];
+    char path[128];
+    size_t n, packets, i;
+
+    if (!make_image(2 * OS_CHUNK_CX2 + 1122) || !write_bundle("bundle.tco2", path, sizeof path)) {
+        checks++;
+        fails++;
+        printf("FAIL: cannot write the test bundle\n");
+        return;
+    }
+    use_mock();
+    tiu_mock_set_pid(PID_CX2);
+    c = build_cx2(false);
+    script_preflight(&c, EXT_TCO2, sizeof EXT_TCO2);
+    script_begin(&c);
+    /* Nothing for the first data packet: its Stream ack is the one that goes
+     * missing. */
+
+    CHECK(run_sendos(path) == TIU_E_DEVICE);
+    CHECK(tiu_mock_closes() == 1);
+
+    n = tunnel_msgs(tiu_mock_sent(), v, MSG_MAX);
+    packets = os_packets(v, n, 0x05, pkt, 8);
+    /* The same packet three times: the write and its two retries. */
+    CHECK(packets == 3);
+    if (packets == 3) {
+        for (i = 1; i < packets; i++) {
+            CHECK(v[pkt[i].msg].h.seqno == v[pkt[0].msg].h.seqno);
+            CHECK(pkt[i].f.hd.seq == pkt[0].f.hd.seq);
+            check_bytes(v[pkt[i].msg].pl, v[pkt[i].msg].plen,
+                        v[pkt[0].msg].pl, v[pkt[0].msg].plen,
+                        "the retransmit is the same Stream frame", __LINE__);
+        }
+    }
+    /* Only one data packet was ever attempted, whatever the retries did. */
+    CHECK(os_packets(v, n, 0x03, pkt, 8) == 1);
+    tiu_mock_reset();
+}
+
+/* ------------------------------------------------------------------ */
 int main(void) {
+    bool have_dir = mkdtemp(g_dir) != NULL;
+
     test_cx2_session();
     test_classic_session();
     test_unframed_link_is_rejected();
     test_broken_wire_is_not_idle();
     test_failed_handshake_releases_everything();
+
+    if (have_dir) {
+        test_cx2_sendos_chunks();
+        test_cx2_sendos_refusal();
+        test_cx2_sendos_lost_ack();
+        {
+            char path[128];
+            snprintf(path, sizeof path, "%s/bundle.tco2", g_dir);
+            unlink(path);
+        }
+        rmdir(g_dir);
+    } else {
+        printf("test_cx2_session: no temp dir, the OS transfer cases were skipped\n");
+    }
 
     printf("%s: %d checks, %d failures\n", fails ? "FAILED" : "ok", checks, fails);
     return fails ? 1 : 0;

@@ -37,6 +37,7 @@
 #define TIU_SID_ADDRESS     0x4003
 #define TIU_SID_INFO        0x4020
 #define TIU_SID_LOGIN       0x4050
+#define TIU_SID_OS          0x4080
 #define TIU_SID_DISCONNECT  0x40DE
 #define TIU_SID_ACK         0x00FF
 #define TIU_SID_ACK_ZERO    0x00FE
@@ -329,14 +330,18 @@ static int sk_send(tiu_session *s, const void *data, size_t n) {
 }
 
 /* Waits for a payload packet addressed to the host, acknowledging everything
-   else on the way. */
-static int sk_recv(tiu_session *s, tiu_buf *out) {
+   else on the way.  With idle_ok a quiet wire is not a failure: the caller's
+   buffer comes back empty, because the OS service answers on the calculator's
+   own timetable and a flash erase looks exactly like silence. */
+static int sk_recv_some(tiu_session *s, tiu_buf *out, bool idle_ok) {
     int guard, rc;
 
     for (guard = 0; guard < TIU_TRAFFIC_MAX; guard++) {
         sk_packet f;
-        rc = sk_frame(s, &f, NULL);
+        bool seen = false;
+        rc = sk_frame(s, &f, idle_ok ? &seen : NULL);
         if (rc) return rc;
+        if (idle_ok && !seen) return TIU_OK;
         if (sk_is_ack(&f.hd)) continue;
         if (f.hd.dst_sid == s->host_sid && f.hd.dst_addr == s->host_addr) {
             rc = sk_ack(s, &f);
@@ -348,6 +353,10 @@ static int sk_recv(tiu_session *s, tiu_buf *out) {
     }
     tiu_error_set(TIU_E_DEVICE, "link: too much unrelated traffic while receiving");
     return TIU_E_DEVICE;
+}
+
+static int sk_recv(tiu_session *s, tiu_buf *out) {
+    return sk_recv_some(s, out, false);
 }
 
 /* Tells the calculator we are done with the selected service.  There is no
@@ -608,6 +617,7 @@ int tiu_session_ping(tiu_session *s) {
 }
 
 int tiu_session_call(tiu_session *s, uint16_t sid, const void *data, size_t n, tiu_buf *out) {
+    size_t cap;
     int rc;
 
     if (!s) return TIU_E_USAGE;
@@ -615,7 +625,12 @@ int tiu_session_call(tiu_session *s, uint16_t sid, const void *data, size_t n, t
         tiu_error_set(TIU_E_USAGE, "session: no payload given");
         return TIU_E_USAGE;
     }
-    if (n > TIU_LINK_MAX_SMALL) {
+    /* One packet per call, and 254 bytes is the packet the link reserves for a
+       service.  The OS service is the exception: its packets are the image's
+       own chunks, so the ceiling is what the wire carries - 254 on a classic
+       link, and the 1440 bytes of a big-data Link frame inside a CX II Stream. */
+    cap = (sid == TIU_SID_OS && s->cx2) ? TIU_LINK_MAX_BIG : TIU_LINK_MAX_SMALL;
+    if (n > cap) {
         tiu_error_set(TIU_E_USAGE, "session: %zu bytes exceed one packet", n);
         return TIU_E_USAGE;
     }
@@ -625,8 +640,16 @@ int tiu_session_call(tiu_session *s, uint16_t sid, const void *data, size_t n, t
         rc = sk_send(s, data, n);
         if (rc) return rc;
     }
-    if (out) rc = sk_recv(s, out);
-    return rc;
+    if (!out) return TIU_OK;
+    /* A CX II queues what the calculator pushes while the host waits for a
+       Stream ack, and an OS verdict can arrive before the ack of the packet that
+       earned it.  When something is already queued it is taken here; when
+       nothing is, an OS call that just wrote a packet returns an empty reply
+       instead of spending a whole transport timeout on a chunk that drew no
+       answer.  Every other service gets the reply it asked for, and a bare
+       receive is the caller asking for the next thing, so that one waits. */
+    if (n > 0 && sid == TIU_SID_OS && s->cx2 && tiu_cx2_queued(s->nn) == 0) return TIU_OK;
+    return sk_recv_some(s, out, sid == TIU_SID_OS);
 }
 
 int tiu_session_info(tiu_session *s, tiu_dev_info *out) {

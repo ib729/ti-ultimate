@@ -23,6 +23,10 @@
  *     host opens, starting at 0.  An ack is not one of them: it echoes the
  *     sequence number it answers and takes none of its own, and a stub rather
  *     than a real number is what the field-tested firmware is used to.
+ *   - a Stream frame is only known to have arrived once its ack does.  That ack
+ *     can be lost while the frame was taken, so the frame is repeated unchanged
+ *     on its original sequence number, a bounded number of times, and a device
+ *     that answers a duplicate answers it with the same ack.
  *
  * All state lives in struct tiu_cx2: no globals, no shared counter.
  */
@@ -42,6 +46,13 @@
  * these bounds turn a dead or half-open endpoint into an error instead of a
  * hang. */
 #define CX2_ATTEMPTS 10u
+
+/* A Stream ack does get lost, and the calculator silently drops the frame when
+ * it does.  The same bytes on the same sequence number are safe to send again
+ * (a device that did take the first copy answers the duplicate with the ack it
+ * would have answered the original), but only twice: a dead link has to stay an
+ * error, not become a loop. */
+#define CX2_RETRIES 2u
 
 /* Tunnelled bytes held for tiu_cx2_read.  A wired link asks for the next frame
  * right after the ack, so a handful of full frames is plenty; overflowing it is
@@ -235,6 +246,21 @@ static int send_ack(tiu_cx2 *c, const tiu_nn_hdr *h) {
         return TIU_E_FORMAT;
     }
     trace_msg("TX", h, NULL, 0);
+    return write_all(c, c->tx, total);
+}
+
+/* Encodes and writes a message that already has its number: a retransmitted
+ * Stream frame has to carry the sequence of the write it repeats, so the
+ * counter is not touched.  h and payload must not live in c->tx. */
+static int resend_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size_t n) {
+    size_t total = tiu_nn_encode(h, payload, n, c->tx, sizeof c->tx);
+
+    if (total == 0) {
+        tiu_error_set(TIU_E_FORMAT, "cx2: a %zu-byte service 0x%02X message does not encode",
+                      n, (unsigned)h->service);
+        return TIU_E_FORMAT;
+    }
+    trace_msg("TX", h, payload, n);
     return write_all(c, c->tx, total);
 }
 
@@ -457,7 +483,7 @@ int tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n) {
     tiu_nn_hdr out;
     const uint8_t *p = buf;
     uint16_t seq;
-    unsigned attempt;
+    unsigned attempt, retries = 0;
     int rc;
 
     if (!c) {
@@ -487,12 +513,19 @@ int tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n) {
     for (attempt = 0; attempt < CX2_ATTEMPTS; attempt++) {
         cx2_evt ev;
         rc = pump(c, &ev);
-        if (rc != TIU_OK) {
-            /* An empty wire only means the ack may still come; anything else is
-             * a broken transport or a full byte queue and is worth reporting. */
-            if (rc != CX2_IDLE) return rc;
+        if (rc == CX2_IDLE) {
+            /* An empty wire where the ack belongs: the frame was dropped or its
+             * ack was.  Sending the identical message on the identical number is
+             * what the firmware expects of a retransmit, and anything it pushed
+             * in the meantime is already queued for tiu_cx2_read. */
+            if (retries < CX2_RETRIES) {
+                retries++;
+                rc = resend_msg(c, &out, p, n);
+                if (rc != TIU_OK) return rc;
+            }
             continue;
         }
+        if (rc != TIU_OK) return rc;        /* a broken transport, not a quiet one */
         if (ev.kind == CX2_EV_ACK
             && ev.service == (uint8_t)(TIU_NN_SVC_STREAM | TIU_NN_ACK)
             && ev.seqno == seq) {
@@ -503,6 +536,10 @@ int tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n) {
                   "cx2: the calculator did not ack Stream message %u within %u reads",
                   (unsigned)seq, CX2_ATTEMPTS);
     return TIU_E_DEVICE;
+}
+
+size_t tiu_cx2_queued(const tiu_cx2 *c) {
+    return c ? c->q.len : 0;
 }
 
 int tiu_cx2_read(tiu_cx2 *c, void *buf, size_t cap, size_t *got) {
