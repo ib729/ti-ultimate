@@ -384,7 +384,7 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
             }
         }
 
-        rc = c->ops->read(c->ctx, c->rx + c->rx_len, CX2_MSG_MAX, &got);
+        rc = c->ops->read(c->ctx, c->rx + c->rx_len, sizeof c->rx - c->rx_len, &got);
         if (rc != TIU_OK) return rc;    /* the transport says what actually broke */
         if (got == 0) return CX2_IDLE;      /* nothing arrived: a quiet wire */
         if (got > sizeof c->rx - c->rx_len) {

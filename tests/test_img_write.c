@@ -480,17 +480,21 @@ static void test_add_roundtrip(void) {
 
 /* ---- 2. rm, then reopen and check ---- */
 
-static void add_icon(void) {
+static void add_image(const char *name) {
     char *argv[4];
 
     argv[0] = tns_path;
     argv[1] = (char *)"--name";
-    argv[2] = (char *)"icon";
+    argv[2] = (char *)name;
     argv[3] = png_path;
     if (tiu_cmd_img_add(4, argv) != TIU_OK) {
-        printf("FAIL  setup add failed: %s\n", tiu_error_str());
+        printf("FAIL  setup add %s failed: %s\n", name, tiu_error_str());
         exit(1);
     }
+}
+
+static void add_icon(void) {
+    add_image("icon");
 }
 
 static void test_rm_roundtrip(void) {
@@ -572,6 +576,41 @@ static void test_rm_refusals(void) {
     rc = tiu_cmd_img_rm(4, argv);
     ok_rc(rc == TIU_E_USAGE, "rm of the last image is refused", rc, TIU_E_USAGE);
     expect_untouched("last-image refusal leaves the file untouched");
+}
+
+/* ---- 3b. rm matches the member name case-insensitively ---- */
+
+/* The archive stores a member name as it was written, and the firmware is not
+   consistent about the case it uses. rm has to find SPLASH.BMP when asked for
+   "splash", the way add already refuses a case-only twin of what is stored. */
+static void test_rm_case_insensitive_name(void) {
+    tiu_buf raw;
+    tiu_zip z;
+    char *argv[4];
+    int rc;
+
+    write_icon_png();
+    fresh_container(1);               /* Document.xml, Problem1.xml, seed.bmp */
+    add_image("icon");                /* lower case, must survive the rm */
+    add_image("SPLASH.BMP");          /* upper case, what rm is after */
+
+    ok(reopen_container(tns_path, &raw, &z), "container reopens with both images");
+    ok(tiu_zip_find(&z, "SPLASH.BMP") != NULL, "the upper-case member is stored as written");
+    ok(tiu_zip_find(&z, "icon.bmp") != NULL, "and so is the lower-case one");
+    close_container(&raw, &z);
+
+    rm_argv(argv, "splash", "-f");
+    rc = tiu_cmd_img_rm(4, argv);
+    ok_rc(rc == TIU_OK, "rm finds SPLASH.BMP by the lower-case name", rc, TIU_OK);
+
+    ok(reopen_container(tns_path, &raw, &z), "container reopens after rm");
+    expect_absent(&z, "SPLASH.BMP");
+    ok(tiu_zip_find(&z, "icon.bmp") != NULL, "the lower-case twin survives");
+    ok(z.count == ref_z.count + 1, "exactly one entry went away");
+    expect_member_same_as_ref(&z, "Document.xml");
+    expect_member_same_as_ref(&z, "Problem1.xml");
+    expect_member_same_as_ref(&z, "seed.bmp");
+    close_container(&raw, &z);
 }
 
 /* ---- 4. the add refusals ---- */
@@ -998,6 +1037,7 @@ int main(void) {
     test_add_roundtrip();
     test_rm_roundtrip();
     test_rm_refusals();
+    test_rm_case_insensitive_name();
     test_add_failures();
     test_png_variants();
     test_png_truncation();

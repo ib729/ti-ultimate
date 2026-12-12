@@ -648,6 +648,82 @@ static void test_message_split_over_two_reads(void) {
     tiu_mock_reset();
 }
 
+/* The shared mock reports what it handed out, never the capacity it was
+   offered, and the capacity is the number that has to stay inside the receive
+   buffer.  A copy of the mock vtable with one replaced read is enough to see
+   it, and the wire underneath stays the real mock. */
+#define CAP_RECORDED ((size_t)8)
+
+static size_t g_cap[CAP_RECORDED];
+static size_t g_reads;
+
+static int recording_read(void *ctx, void *buf, size_t cap, size_t *got) {
+    if (g_reads < CAP_RECORDED) g_cap[g_reads] = cap;
+    g_reads++;
+    return tiu_transport_mock()->read(ctx, buf, cap, got);
+}
+
+static tiu_transport_ops recording_ops(void) {
+    tiu_transport_ops ops = *tiu_transport_mock();
+
+    ops.name = "mock-recording";
+    ops.read = recording_read;
+    return ops;
+}
+
+/* The receive buffer is one whole message wide, the number the transport is
+   asked for when nothing is pending. */
+#define CX2_RX_BYTES ((size_t)TIU_NN_HDR + (size_t)TIU_NN_MAX_PAYLOAD)
+
+/* A message split over two reads leaves its first bytes in the receive buffer
+   between them, so the capacity offered for the second read has to shrink by
+   that much.  Asking for a whole message again on top of what is already there
+   writes past the end of the buffer and into the transmit scratch behind it. */
+#define SPLIT_AT 5u
+
+static void test_split_read_fits_the_receive_buffer(void) {
+    tiu_transport_ops ops = recording_ops();
+    tiu_cx2 *c = NULL;
+    void *ctx = NULL;
+    uint8_t buf[16];
+    uint8_t split[64];
+    size_t got = 99;
+    size_t a;
+
+    tiu_mock_reset();
+    CHECK(ops.open(&ctx) == TIU_OK, "open the recording transport");
+    CHECK(tiu_cx2_open(&c, &ops, ctx) == TIU_OK, "open the device over it");
+    queue_from_calc(TIU_NN_SVC_ADDR, 0, &ZERO, 1);
+    queue_from_calc(TIU_NN_SVC_TIME, 1, &ZERO, 1);
+    CHECK(tiu_cx2_ready(c) == TIU_OK, "the tunnel comes up");
+
+    a = build_msg(0, TIU_NN_SVC_STREAM, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST, 0, 0, 2,
+                  "SPLIT", 5);
+    CHECK(a > SPLIT_AT && a <= sizeof split, "the stream message encodes and fits the split");
+    if (a > SPLIT_AT && a <= sizeof split) {
+        memcpy(split, g_raw, a);
+        g_reads = 0;
+        CHECK(tiu_mock_queue_response(split, SPLIT_AT) == TIU_OK,
+              "queue the first five bytes");
+        CHECK(tiu_mock_queue_response(split + SPLIT_AT, a - SPLIT_AT) == TIU_OK,
+              "queue the rest separately");
+        CHECK(tiu_cx2_read(c, buf, sizeof buf, &got) == TIU_OK, "the split stream reads cleanly");
+        CHECK(got == 5 && memcmp(buf, "SPLIT", 5) == 0, "and hands back the whole payload");
+
+        CHECK(g_reads == 2, "the message took two transport reads");
+        if (g_reads == 2) {
+            CHECK_MSG(g_cap[0] == CX2_RX_BYTES, "an empty buffer is offered %zu bytes, got %zu",
+                      CX2_RX_BYTES, g_cap[0]);
+            CHECK_MSG(g_cap[1] + SPLIT_AT <= CX2_RX_BYTES,
+                      "the second read asks for %zu bytes with %u already buffered, the buffer "
+                      "holds %zu", g_cap[1], SPLIT_AT, CX2_RX_BYTES);
+        }
+    }
+
+    tiu_cx2_close(c);
+    tiu_mock_reset();
+}
+
 /* ---- a broken wire is not a quiet one ------------------------------------ */
 
 /* The read contract: an idle wire reports TIU_OK and no bytes, a broken
@@ -719,6 +795,7 @@ int main(void) {
     test_unknown_service();
     test_messages_packed_in_one_read();
     test_message_split_over_two_reads();
+    test_split_read_fits_the_receive_buffer();
     test_resyncs_past_a_corrupt_message();
 
     printf("%d checks, %d failures\n", g_checks, g_fails);

@@ -479,7 +479,10 @@ static int png_pixels(const png_src *c, tiu_img *out) {
     /* Two header bytes in, four adler bytes out; what sits between is the raw
        deflate stream tiu_inflate reads. */
     rc = tiu_inflate(zraw + 2, c->idat.len - 6, rows_len, &rows);
-    if (rc != TIU_OK) return rc;
+    if (rc != TIU_OK) {
+        tiu_buf_free(&rows);
+        return rc;
+    }
     if (rows.len != rows_len) {
         tiu_error_set(TIU_E_FORMAT, "png: image stream inflates to %zu bytes, the header "
                       "promises %zu", rows.len, rows_len);
@@ -734,7 +737,7 @@ int tiu_cmd_img_rm(int argc, char **argv) {
 
     for (k = 0; k < z.count; k++) {
         if (!is_image_member(z.entries[k].name)) continue;
-        if (strcmp(z.entries[k].name, member) == 0) victim = k;
+        if (tiu_stricmp(z.entries[k].name, member) == 0) victim = k;
         nimages++;
     }
     if (victim == (size_t)-1) {
