@@ -1,4 +1,4 @@
-/* ti img add / ti img rm -- the two container-mutating image verbs.
+/* ti img add / ti img rm / ti img convert -- the image verbs that write.
  *
  * add reads a PNG (noninterlaced, 8-bit: grey, RGB, palette, grey+alpha or
  * RGBA), encodes it into the TI BMP layout the archive stores -- the 14+40
@@ -8,12 +8,18 @@
  * through as stored bytes: order, method, DOS timestamps, CRC-32, declared
  * sizes and the container version, and publish with the temp-and-rename
  * write, so a failed run never leaves a half-written container.
+ *
+ * convert moves one standalone image between the three encodings. It sniffs
+ * the input unless --from names the format, takes the output format from
+ * --to or the -o extension, and publishes the same way. The inline encoding
+ * folds alpha to one bit, which it reports rather than hides.
  */
 #include "cli.h"
 #include "common/alloc.h"
 #include "common/buf.h"
 #include "common/endian.h"
 #include "common/err.h"
+#include "common/json.h"
 #include "common/path.h"
 #include "common/str.h"
 #include "common/zio.h"
@@ -24,6 +30,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -802,5 +809,283 @@ done:
     if (opened) tiu_zip_close(&z);
     tiu_buf_free(&file);
     tiu_buf_free(&out);
+    return rc;
+}
+
+/* ---- img convert ----
+ *
+ * One standalone image in, the same pixels out in another encoding. Nothing
+ * here reads or writes a container: the bytes go to the -o destination through
+ * the same temp-and-rename publish as the verbs above. With no --from the
+ * signature picks the decoder; a raw inline blob is only a 20-byte header of
+ * width, height and stride, indistinguishable from noise, so it has to be
+ * named. With no --to the destination extension picks the encoder.
+ */
+
+static void usage_convert(void) {
+    fprintf(stderr, "usage: ti img convert IN -o OUT [--from png|bmp|inline] "
+                    "[--to png|bmp|inline] [-f] [-n] [--json]\n");
+}
+
+/* --from and --to name the encodings the way a user does, not the way
+   tiu_img_format_name reports them in img list and img info. */
+static int parse_format(const char *flag, const char *value, tiu_img_format *out) {
+    if (!strcmp(value, "png")) {
+        *out = TIU_IMG_FMT_PNG;
+    } else if (!strcmp(value, "bmp")) {
+        *out = TIU_IMG_FMT_BMP;
+    } else if (!strcmp(value, "inline")) {
+        *out = TIU_IMG_FMT_INLINE;
+    } else {
+        tiu_error_set(TIU_E_USAGE, "%s takes png, bmp or inline, not \"%s\"", flag, value);
+        return TIU_E_USAGE;
+    }
+    return TIU_OK;
+}
+
+/* The output format the destination asks for. An inline blob has no extension
+   of its own, and stdout has no name at all, so both need --to. */
+static int format_from_path(const char *path, tiu_img_format *out) {
+    if (!strcmp(path, "-")) {
+        tiu_error_set(TIU_E_USAGE, "-o - writes raw bytes, so --to png|bmp|inline is "
+                      "required with it");
+        return TIU_E_USAGE;
+    }
+    if (ends_with_ci(path, ".png")) {
+        *out = TIU_IMG_FMT_PNG;
+        return TIU_OK;
+    }
+    if (ends_with_ci(path, ".bmp")) {
+        *out = TIU_IMG_FMT_BMP;
+        return TIU_OK;
+    }
+    tiu_error_set(TIU_E_USAGE, "cannot tell the output format from %s; pass "
+                  "--to png|bmp|inline", path);
+    return TIU_E_USAGE;
+}
+
+/* PNG and the TI BMP both open with a fixed magic. */
+static int sniff_format(const tiu_buf *in, tiu_img_format *out) {
+    if (tiu_img_png_probe(in->data, in->len)) {
+        *out = TIU_IMG_FMT_PNG;
+        return TIU_OK;
+    }
+    if (tiu_img_bmp_probe(in->data, in->len)) {
+        *out = TIU_IMG_FMT_BMP;
+        return TIU_OK;
+    }
+    tiu_error_set(TIU_E_FORMAT, "input is neither a PNG nor a TI BMP; pass --from inline "
+                  "for a raw inline blob");
+    return TIU_E_FORMAT;
+}
+
+static int decode_as(const tiu_buf *in, tiu_img_format fmt, tiu_img *img) {
+    switch (fmt) {
+    case TIU_IMG_FMT_PNG:    return png_decode(in->data, in->len, img);
+    case TIU_IMG_FMT_BMP:    return tiu_img_bmp_decode(in->data, in->len, img);
+    case TIU_IMG_FMT_INLINE: return tiu_img_inline_decode(in->data, in->len, img);
+    default: break;
+    }
+    tiu_error_set(TIU_E_USAGE, "img: no decoder for %s", tiu_img_format_name(fmt));
+    return TIU_E_USAGE;
+}
+
+static int encode_as(const tiu_img *img, tiu_img_format fmt, tiu_buf *out) {
+    switch (fmt) {
+    case TIU_IMG_FMT_PNG:    return tiu_img_png_encode(img, out);
+    case TIU_IMG_FMT_BMP:    return tiu_img_bmp_encode(img, out);
+    case TIU_IMG_FMT_INLINE: return tiu_img_inline_encode(img, out);
+    default: break;
+    }
+    tiu_error_set(TIU_E_USAGE, "img: no encoder for %s", tiu_img_format_name(fmt));
+    return TIU_E_USAGE;
+}
+
+/* An existing destination is a decision, not an accident: -f says yes, a tty
+   may say yes, a redirected stdin is not an answer. -n writes nothing, so it
+   never has to ask. */
+static int confirm_overwrite(const char *path, bool force) {
+    struct stat st;
+
+    if (force || tiu_g.dry_run || !strcmp(path, "-")) return TIU_OK;
+    if (stat(path, &st) != 0) return TIU_OK;
+    if (!isatty(STDIN_FILENO)) {
+        tiu_error_set(TIU_E_USAGE, "refusing to overwrite %s without -f (stdin is not a tty)",
+                      path);
+        return TIU_E_USAGE;
+    }
+    {
+        char answer[8];
+
+        fprintf(stderr, "overwrite %s? [y/N] ", path);
+        fflush(stderr);
+        if (!fgets(answer, sizeof answer, stdin) ||
+            (answer[0] != 'y' && answer[0] != 'Y')) {
+            tiu_error_set(TIU_E_USAGE, "aborted");
+            return TIU_E_USAGE;
+        }
+    }
+    return TIU_OK;
+}
+
+int tiu_cmd_img_convert(int argc, char **argv) {
+    const char *in_path = NULL, *out_path = NULL;
+    const char *from_arg = NULL, *to_arg = NULL;
+    tiu_img_format from = TIU_IMG_FMT_NONE, to = TIU_IMG_FMT_NONE;
+    bool force = false, json = tiu_g.json, opts = true;
+    tiu_buf in, out;
+    tiu_img img;
+    int rc, argi, npos = 0;
+
+    tiu_buf_init(&in);
+    tiu_buf_init(&out);
+    memset(&img, 0, sizeof img);
+
+    for (argi = 0; argi < argc; argi++) {
+        const char *a = argv[argi];
+
+        if (opts && !strcmp(a, "--")) {
+            opts = false;
+            continue;
+        }
+        if (opts && a[0] == '-' && a[1] != '\0') {
+            if (!strcmp(a, "--json")) {
+                json = true;
+                tiu_g.json = true;
+                continue;
+            }
+            if (!strcmp(a, "-f") || !strcmp(a, "--force")) {
+                force = true;
+                continue;
+            }
+            if (!strcmp(a, "-n") || !strcmp(a, "--dry-run")) {
+                tiu_g.dry_run = true;   /* the same switch -n sets before the group */
+                continue;
+            }
+            if (!strcmp(a, "-o") || !strcmp(a, "--output")) {
+                if (++argi >= argc) {
+                    tiu_error_set(TIU_E_USAGE, "%s needs an argument", a);
+                    return TIU_E_USAGE;
+                }
+                out_path = argv[argi];
+                continue;
+            }
+            if (!strncmp(a, "--output=", 9)) {
+                out_path = a + 9;
+                continue;
+            }
+            if (!strcmp(a, "--from") || !strcmp(a, "--to")) {
+                if (++argi >= argc) {
+                    tiu_error_set(TIU_E_USAGE, "%s needs an argument", a);
+                    return TIU_E_USAGE;
+                }
+                if (!strcmp(a, "--from")) from_arg = argv[argi];
+                else to_arg = argv[argi];
+                continue;
+            }
+            if (!strncmp(a, "--from=", 7)) {
+                from_arg = a + 7;
+                continue;
+            }
+            if (!strncmp(a, "--to=", 5)) {
+                to_arg = a + 5;
+                continue;
+            }
+            tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
+            return TIU_E_USAGE;
+        }
+        if (npos++) {
+            tiu_error_set(TIU_E_USAGE, "unexpected argument %s", a);
+            return TIU_E_USAGE;
+        }
+        in_path = a;
+    }
+    if (!in_path || !out_path || !*out_path) {
+        usage_convert();
+        return TIU_E_USAGE;
+    }
+    if (!strcmp(out_path, "-") && json) {
+        tiu_error_set(TIU_E_USAGE, "--json and -o - both want stdout: pick one");
+        return TIU_E_USAGE;
+    }
+    if (from_arg) {
+        rc = parse_format("--from", from_arg, &from);
+        if (rc != TIU_OK) return rc;
+    }
+    if (to_arg) {
+        rc = parse_format("--to", to_arg, &to);
+        if (rc != TIU_OK) return rc;
+    } else {
+        rc = format_from_path(out_path, &to);
+        if (rc != TIU_OK) return rc;
+    }
+
+    rc = tiu_img_read_limited(in_path, TIU_IMG_MAX_STANDALONE, &in);
+    if (rc != TIU_OK) goto done;
+    if (from == TIU_IMG_FMT_NONE) {
+        rc = sniff_format(&in, &from);
+        if (rc != TIU_OK) goto done;
+    }
+    rc = decode_as(&in, from, &img);
+    if (rc != TIU_OK) goto done;
+    if (to == TIU_IMG_FMT_INLINE) {
+        bool opaque = true;
+        uint8_t min_alpha = 255;
+
+        tiu_img_alpha_stats(&img, &opaque, &min_alpha);
+        if (!opaque) {
+            tiu_progress("inline folds alpha to one bit: every pixel below 255 comes "
+                         "back transparent (min alpha %u)", (unsigned)min_alpha);
+        }
+    }
+    rc = encode_as(&img, to, &out);
+    if (rc != TIU_OK) goto done;
+    rc = confirm_overwrite(out_path, force);
+    if (rc != TIU_OK) goto done;
+    rc = tiu_check_write(out_path);
+    if (rc == TIU_OK && !tiu_g.dry_run) {
+        rc = tiu_write_atomic(out_path, out.data, out.len);
+    }
+    if (rc != TIU_OK) goto done;
+
+    if (json) {
+        tiu_json j;
+
+        tiu_json_init(&j);
+        tiu_json_obj_open(&j);
+        tiu_json_key(&j, "input");
+        tiu_json_str(&j, in_path);
+        tiu_json_key(&j, "output");
+        tiu_json_str(&j, out_path);
+        tiu_json_key(&j, "from");
+        tiu_json_str(&j, tiu_img_format_name(from));
+        tiu_json_key(&j, "to");
+        tiu_json_str(&j, tiu_img_format_name(to));
+        tiu_json_key(&j, "width");
+        tiu_json_uint(&j, img.width);
+        tiu_json_key(&j, "height");
+        tiu_json_uint(&j, img.height);
+        tiu_json_key(&j, "bytes");
+        tiu_json_uint(&j, out.len);
+        if (tiu_g.dry_run) {
+            tiu_json_key(&j, "dry_run");
+            tiu_json_bool(&j, true);
+        }
+        tiu_json_obj_close(&j);
+        if (printf("%s\n", tiu_json_text(&j)) < 0) {
+            tiu_error_set(TIU_E_IO, "write error on stdout");
+            rc = TIU_E_IO;
+        }
+        tiu_json_free(&j);
+    } else if (!tiu_g.dry_run) {
+        tiu_progress("wrote %s (%ux%u pixels, %s -> %s, %zu bytes)",
+                     strcmp(out_path, "-") ? out_path : "stdout", img.width, img.height,
+                     tiu_img_format_name(from), tiu_img_format_name(to), out.len);
+    }
+
+done:
+    tiu_buf_free(&in);
+    tiu_buf_free(&out);
+    tiu_img_free(&img);
     return rc;
 }

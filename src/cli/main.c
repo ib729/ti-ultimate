@@ -36,7 +36,7 @@ static const tiu_cmd k_cmds[] = {
     { "img", "extract", "FILE -o DIR",       "write image resources as PNG or BMP", tiu_cmd_img_extract, true },
     { "img", "add",     "FILE --name N PNG", "add an image resource",               tiu_cmd_img_add,     false },
     { "img", "rm",      "FILE --name N",     "remove an image resource",            tiu_cmd_img_rm,      false },
-    { "img", "convert", "IN -o OUT",         "convert between image encodings",     cmd_todo,            false },
+    { "img", "convert", "IN -o OUT",         "convert between image encodings",     tiu_cmd_img_convert, true },
     { "ndless", "create",  "ELF -o FILE",    "wrap a native binary as a program",   cmd_todo,            false },
     { "ndless", "info",    "FILE",           "describe a native program",           cmd_todo,            false },
     { "ndless", "extract", "FILE -o FILE",   "unwrap a native program",             cmd_todo,            false },

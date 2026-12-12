@@ -1,4 +1,4 @@
-/* tests/test_img_write.c — the container-mutating image verbs.
+/* tests/test_img_write.c — the image verbs that write: add, rm and convert.
  *
  * A container built with tiu_zip_write (Document.xml stored, Problem1.xml
  * deflated, one seed image) is edited through the real tiu_cmd_img_add and
@@ -11,6 +11,12 @@
  * The PNG shapes the add path must decode are hand-built chunks with
  * hand-computed pixels, so the reader is checked against ground truth, not
  * against itself.
+ *
+ * convert gets its own legs: PNG -> TI BMP -> PNG keeps the RGB565 pixels and
+ * the 8-bit alpha byte for byte, TI BMP -> inline -> TI BMP folds alpha to one
+ * bit and five bits a channel, stdin and stdout carry what a file would,
+ * --json describes the run, and an existing destination or a bad input changes
+ * nothing.
  */
 #include "cli.h"
 #include "common/alloc.h"
@@ -31,6 +37,10 @@
 #include <string.h>
 #include <unistd.h>
 #include <zlib.h>
+
+/* The convert verb lives in src/img/cmd_edit.c beside add and rm; its
+   prototype joins src/cli/commands.h separately, so the test carries its own. */
+int tiu_cmd_img_convert(int argc, char **argv);
 
 static int failures;
 static int checks;
@@ -90,6 +100,7 @@ static void stdin_swap(int fd) {
         printf("FAIL  cannot redirect stdin\n");
         exit(1);
     }
+    clearerr(stdin);   /* a fresh fd behind a stream that already saw EOF */
 }
 
 static void stdin_from_null(void) {
@@ -125,6 +136,53 @@ static void stdin_restore(void) {
         close(saved_stdin);
         saved_stdin = -1;
     }
+}
+
+/* img convert can put its whole payload on stdout, so the tests catch it the
+   same way they feed stdin: a temp file behind a dup2. */
+static char cap_path[64];
+static int saved_stdout = -1;
+
+static void stdout_capture(void) {
+    int fd;
+
+    make_temp(cap_path, sizeof cap_path, "cap");
+    fflush(stdout);
+    saved_stdout = dup(STDOUT_FILENO);
+    fd = open(cap_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (saved_stdout < 0 || fd < 0 || dup2(fd, STDOUT_FILENO) < 0) {
+        printf("FAIL  cannot redirect stdout\n");
+        exit(1);
+    }
+    close(fd);
+}
+
+static void stdout_restore(void) {
+    if (saved_stdout >= 0) {
+        fflush(stdout);
+        dup2(saved_stdout, STDOUT_FILENO);
+        close(saved_stdout);
+        saved_stdout = -1;
+    }
+}
+
+static void capture_take(tiu_buf *out) {
+    tiu_buf_init(out);
+    if (tiu_buf_read_file(cap_path, out) != TIU_OK) {
+        printf("FAIL  cannot read the captured stdout\n");
+        exit(1);
+    }
+    unlink(cap_path);
+}
+
+/* A name with a useful suffix: convert reads the output format from it, and
+   mkstemp only puts its XXXXXX at the very end. */
+static void temp_as(char *out, size_t cap, const char *tag, const char *ext) {
+    char base[64];
+
+    make_temp(base, sizeof base, tag);
+    snprintf(out, cap, "%s%s", base, ext);
+    unlink(base);
 }
 
 /* ---- fixtures ---- */
@@ -1013,6 +1071,421 @@ static void test_add_stdin(void) {
     close_container(&raw, &z);
 }
 
+/* ---- 9. convert: PNG -> TI BMP -> PNG, with RGB565 precision ---- */
+
+static void test_convert_roundtrip(void) {
+    tiu_img icon, got;
+    tiu_buf bmp, bmp2, png2, want_bmp;
+    char bmp_path[64], png2_path[64], bmp2_path[64];
+    char *argv[6];
+    int rc;
+
+    temp_as(bmp_path, sizeof bmp_path, "cbmp", ".bmp");
+    temp_as(png2_path, sizeof png2_path, "cpng", ".png");
+    temp_as(bmp2_path, sizeof bmp2_path, "cbmp2", ".bmp");
+    write_icon_png();
+    make_icon(&icon);
+
+    /* PNG in, format sniffed from the signature; TI BMP out, format taken
+       from the .bmp suffix. */
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = bmp_path;
+    rc = tiu_cmd_img_convert(3, argv);
+    ok_rc(rc == TIU_OK, "convert png -> bmp succeeds", rc, TIU_OK);
+
+    tiu_buf_init(&bmp);
+    ok(tiu_buf_read_file(bmp_path, &bmp) == TIU_OK, "the TI BMP is readable");
+    ok(tiu_img_bmp_probe(bmp.data, bmp.len), "the output opens as a TI BMP");
+    tiu_buf_init(&want_bmp);
+    ok(tiu_img_bmp_encode(&icon, &want_bmp) == TIU_OK, "the reference TI BMP encodes");
+    ok(same_bytes(&bmp, &want_bmp), "the TI BMP is exactly what the encoder writes");
+    tiu_buf_free(&want_bmp);
+
+    /* RGB565 and the 8-bit alpha plane are what the format holds, so the
+       mid-tone 0x12/0x34/0x56 has to arrive quantised, alpha intact. */
+    memset(&got, 0, sizeof got);
+    ok(tiu_img_bmp_decode(bmp.data, bmp.len, &got) == TIU_OK, "the TI BMP decodes");
+    ok(got.width == 3 && got.height == 2, "the TI BMP is 3x2");
+    if (got.rgba && got.width == 3 && got.height == 2) {
+        ok(got.rgba[4] == 0x103452FFu, "RGB565 turns 0x123456 into 0x103452");
+        ok(got.rgba[1] == 0x00FF0080u, "the alpha byte 0x80 survives the colour plane");
+    } else {
+        ok(0, "the TI BMP has 3x2 pixels");
+    }
+    tiu_img_free(&got);
+
+    /* And back out: BMP -> PNG, sniffed and derived from the .png suffix. */
+    argv[0] = bmp_path;
+    argv[1] = (char *)"-o";
+    argv[2] = png2_path;
+    rc = tiu_cmd_img_convert(3, argv);
+    ok_rc(rc == TIU_OK, "convert bmp -> png succeeds", rc, TIU_OK);
+    tiu_buf_init(&png2);
+    ok(tiu_buf_read_file(png2_path, &png2) == TIU_OK, "the PNG is readable");
+    ok(tiu_img_png_probe(png2.data, png2.len), "the output opens as a PNG");
+
+    /* The PNG is lossless, so a second trip through the TI BMP must give the
+       same bytes back, not merely similar pixels. */
+    argv[0] = png2_path;
+    argv[1] = (char *)"-o";
+    argv[2] = bmp2_path;
+    rc = tiu_cmd_img_convert(3, argv);
+    ok_rc(rc == TIU_OK, "convert png -> bmp a second time succeeds", rc, TIU_OK);
+    tiu_buf_init(&bmp2);
+    ok(tiu_buf_read_file(bmp2_path, &bmp2) == TIU_OK, "the second TI BMP is readable");
+    ok(same_bytes(&bmp, &bmp2), "the round trip keeps every pixel byte and every alpha byte");
+
+    tiu_img_free(&icon);
+    tiu_buf_free(&bmp);
+    tiu_buf_free(&bmp2);
+    tiu_buf_free(&png2);
+    unlink(bmp_path);
+    unlink(png2_path);
+    unlink(bmp2_path);
+}
+
+/* ---- 10. convert: TI BMP -> inline -> TI BMP, alpha folded to one bit ---- */
+
+static void test_convert_inline(void) {
+    tiu_img icon, got;
+    tiu_buf blob, back;
+    char bmp_path[64], blob_path[64], back_path[64];
+    char *argv[6];
+    int rc, k, wrong_alpha = 0;
+
+    temp_as(bmp_path, sizeof bmp_path, "ibmp", ".bmp");
+    temp_as(blob_path, sizeof blob_path, "iblob", ".lua");
+    temp_as(back_path, sizeof back_path, "ibmp2", ".bmp");
+    write_icon_png();
+    make_icon(&icon);                 /* alphas 255, 128, 1, 0, 255, 127 */
+
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = bmp_path;
+    rc = tiu_cmd_img_convert(3, argv);
+    ok_rc(rc == TIU_OK, "the TI BMP for the inline leg converts", rc, TIU_OK);
+
+    /* A raw inline blob is 2 bytes a pixel behind a 20-byte header. .lua names
+       no format, so --to has to say which one. */
+    argv[0] = bmp_path;
+    argv[1] = (char *)"-o";
+    argv[2] = blob_path;
+    argv[3] = (char *)"--to";
+    argv[4] = (char *)"inline";
+    rc = tiu_cmd_img_convert(5, argv);
+    ok_rc(rc == TIU_OK, "convert bmp -> inline succeeds", rc, TIU_OK);
+    tiu_buf_init(&blob);
+    ok(tiu_buf_read_file(blob_path, &blob) == TIU_OK, "the inline blob is readable");
+    ok(blob.len == 20 + 2 * 6, "the inline blob is a 20-byte header plus 2 bytes a pixel");
+    ok(blob.len > 0 && tiu_img_inline_probe(blob.data, blob.len),
+       "the inline blob passes the format probe");
+    if (blob.len >= 20 + 2 * 6) {
+        /* A1R5G5B5: pixel 4 (0x12/0x34/0x56, opaque) packs as 2/6/10 behind
+           the opacity bit, and pixel 1 (alpha 0x80) packs 0/31/0 without it. */
+        ok(tiu_rd16le(blob.data + 20 + 2 * 4) == 0x88CA,
+           "the inline word is 5-5-5 behind the opacity bit");
+        ok(tiu_rd16le(blob.data + 20 + 2 * 1) == 0x03E0,
+           "a pixel below full alpha packs with the opacity bit clear");
+    } else {
+        ok(0, "the inline word is 5-5-5 behind the opacity bit");
+        ok(0, "a pixel below full alpha packs with the opacity bit clear");
+    }
+
+    /* An inline blob carries no signature, so --from must name it. */
+    argv[0] = blob_path;
+    argv[1] = (char *)"-o";
+    argv[2] = back_path;
+    argv[3] = (char *)"--from";
+    argv[4] = (char *)"inline";
+    rc = tiu_cmd_img_convert(5, argv);
+    ok_rc(rc == TIU_OK, "convert inline -> bmp succeeds", rc, TIU_OK);
+    tiu_buf_init(&back);
+    ok(tiu_buf_read_file(back_path, &back) == TIU_OK, "the returned TI BMP is readable");
+    memset(&got, 0, sizeof got);
+    ok(tiu_img_bmp_decode(back.data, back.len, &got) == TIU_OK, "the returned TI BMP decodes");
+    if (got.rgba && got.width == 3 && got.height == 2) {
+        for (k = 0; k < 6; k++) {
+            uint8_t src = (uint8_t)(icon.rgba[k] & 0xFF);
+            uint8_t want = src == 255 ? 255 : 0;
+
+            if ((uint8_t)(got.rgba[k] & 0xFF) != want) wrong_alpha++;
+        }
+        ok(wrong_alpha == 0, "every alpha came back as the one opacity bit, 0 or 255");
+        ok(got.rgba[0] == 0xFF0000FFu, "an opaque pixel keeps its colour and its alpha");
+        ok(got.rgba[1] == 0x00FF0000u, "the 0x80 alpha pixel came back fully transparent");
+    } else {
+        ok(0, "the returned TI BMP has 3x2 pixels");
+        ok(0, "the returned TI BMP kept the opaque pixel");
+        ok(0, "the returned TI BMP folded the 0x80 alpha pixel");
+    }
+    tiu_img_free(&got);
+    tiu_img_free(&icon);
+    tiu_buf_free(&blob);
+    tiu_buf_free(&back);
+    unlink(bmp_path);
+    unlink(blob_path);
+    unlink(back_path);
+}
+
+/* ---- 11. convert: stdin in, stdout out ---- */
+
+static void test_convert_stdio(void) {
+    tiu_buf png, piped, spool;
+    char bmp_path[64];
+    char *argv[6];
+    int rc;
+
+    temp_as(bmp_path, sizeof bmp_path, "sbmp", ".bmp");
+    write_icon_png();
+    tiu_buf_init(&png);
+    if (tiu_buf_read_file(png_path, &png) != TIU_OK) exit(1);
+
+    /* IN is "-": the bytes arrive on stdin, still sniffed. */
+    stdin_from_bytes(png.data, png.len);
+    argv[0] = (char *)"-";
+    argv[1] = (char *)"-o";
+    argv[2] = bmp_path;
+    rc = tiu_cmd_img_convert(3, argv);
+    stdin_restore();
+    ok_rc(rc == TIU_OK, "convert reads the image from stdin", rc, TIU_OK);
+    tiu_buf_init(&piped);
+    ok(tiu_buf_read_file(bmp_path, &piped) == TIU_OK, "the piped conversion is readable");
+    ok(tiu_img_bmp_probe(piped.data, piped.len), "the piped input became a TI BMP");
+
+    /* OUT is "-": the bytes are the only thing on stdout, so the format has to
+       be named; the result must be the same file the -o run produced. */
+    stdout_capture();
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = (char *)"-";
+    argv[3] = (char *)"--to=bmp";
+    rc = tiu_cmd_img_convert(4, argv);
+    stdout_restore();
+    ok_rc(rc == TIU_OK, "convert writes the image to stdout", rc, TIU_OK);
+    capture_take(&spool);
+    ok(same_bytes(&spool, &piped), "stdout carries the same bytes as the file");
+
+    tiu_buf_free(&png);
+    tiu_buf_free(&piped);
+    tiu_buf_free(&spool);
+    unlink(bmp_path);
+}
+
+/* ---- 12. convert: --json describes the run ---- */
+
+/* The captured text is a file, so it has no terminator of its own. */
+static int has_text(tiu_buf *b, const char *needle) {
+    if (tiu_buf_put8(b, '\0') != TIU_OK) return 0;
+    return strstr((const char *)b->data, needle) != NULL;
+}
+
+static void test_convert_json(void) {
+    tiu_buf text;
+    char bmp_path[64];
+    char *argv[6];
+    int rc;
+
+    temp_as(bmp_path, sizeof bmp_path, "jbmp", ".bmp");
+    write_icon_png();
+
+    stdout_capture();
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = bmp_path;
+    argv[3] = (char *)"--json";
+    rc = tiu_cmd_img_convert(4, argv);
+    stdout_restore();
+    ok_rc(rc == TIU_OK, "convert --json succeeds", rc, TIU_OK);
+    capture_take(&text);
+    tiu_g.json = false;               /* --json set the global switch */
+
+    ok(text.len > 0 && *text.data == '{', "the JSON document is an object");
+    ok(has_text(&text, "\"from\": \"png\""), "the JSON names the sniffed input format");
+    ok(has_text(&text, "\"to\": \"ti-bmp\""), "the JSON names the derived output format");
+    ok(has_text(&text, "\"width\": 3"), "the JSON carries the width");
+    ok(has_text(&text, "\"height\": 2"), "the JSON carries the height");
+    ok(has_text(&text, "\"bytes\": 72"), "the JSON carries the 54+3*3*2 byte count");
+    ok(!has_text(&text, "dry_run"), "a real write says nothing about a dry run");
+
+    tiu_buf_free(&text);
+    unlink(bmp_path);
+}
+
+/* ---- 13. convert: an existing destination, and -n ---- */
+
+static const char SENTINEL[] = "not an image";
+
+static int file_holds(const char *path, const void *data, size_t len) {
+    tiu_buf b;
+    int same;
+
+    tiu_buf_init(&b);
+    if (tiu_buf_read_file(path, &b) != TIU_OK) return 0;
+    same = b.len == len && (len == 0 || memcmp(b.data, data, len) == 0);
+    tiu_buf_free(&b);
+    return same;
+}
+
+static void test_convert_clobber_and_dry_run(void) {
+    tiu_buf back;
+    char bmp_path[64], dry_path[64];
+    char *argv[6];
+    int rc;
+
+    temp_as(bmp_path, sizeof bmp_path, "kbmp", ".bmp");
+    temp_as(dry_path, sizeof dry_path, "dbmp", ".bmp");
+    write_icon_png();
+    write_file(bmp_path, SENTINEL, sizeof SENTINEL - 1);
+
+    /* No -f, and a redirected stdin cannot answer the prompt. */
+    stdin_from_null();
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = bmp_path;
+    rc = tiu_cmd_img_convert(3, argv);
+    stdin_restore();
+    ok_rc(rc == TIU_E_USAGE, "convert refuses to clobber without -f", rc, TIU_E_USAGE);
+    ok(file_holds(bmp_path, SENTINEL, sizeof SENTINEL - 1),
+       "the refused destination keeps its bytes");
+
+    /* -f is the answer. */
+    argv[3] = (char *)"-f";
+    rc = tiu_cmd_img_convert(4, argv);
+    ok_rc(rc == TIU_OK, "convert overwrites with -f", rc, TIU_OK);
+    tiu_buf_init(&back);
+    ok(tiu_buf_read_file(bmp_path, &back) == TIU_OK && tiu_img_bmp_probe(back.data, back.len),
+       "-f replaced the destination with the converted image");
+    tiu_buf_free(&back);
+
+    /* -n reports and creates nothing. */
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = dry_path;
+    argv[3] = (char *)"-n";
+    rc = tiu_cmd_img_convert(4, argv);
+    tiu_g.dry_run = false;            /* -n set the global switch */
+    ok_rc(rc == TIU_OK, "convert -n reports and does nothing", rc, TIU_OK);
+    ok(access(dry_path, F_OK) != 0, "-n created no output file");
+
+    unlink(bmp_path);
+}
+
+/* ---- 14. convert: a bad input leaves the destination alone ---- */
+
+static void test_convert_bad_input(void) {
+    tiu_buf png;
+    char bmp_path[64];
+    char *argv[6];
+    size_t cut;
+    int rc, rejected = 0, total = 0;
+
+    temp_as(bmp_path, sizeof bmp_path, "xbmp", ".bmp");
+    write_icon_png();
+    tiu_buf_init(&png);
+    if (tiu_buf_read_file(png_path, &png) != TIU_OK) exit(1);
+    write_file(bmp_path, SENTINEL, sizeof SENTINEL - 1);
+
+    /* A PNG cut in half: a chunk declares more bytes than are left. -f is
+       passed, so the format error is the only thing that can refuse it. */
+    write_file(png_path, png.data, png.len / 2);
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = bmp_path;
+    argv[3] = (char *)"-f";
+    rc = tiu_cmd_img_convert(4, argv);
+    ok_rc(rc == TIU_E_FORMAT, "a truncated PNG fails with TIU_E_FORMAT", rc, TIU_E_FORMAT);
+    ok(file_holds(bmp_path, SENTINEL, sizeof SENTINEL - 1),
+       "the truncated attempt left the destination untouched");
+
+    /* Every other cut too: a short image is an error, never a partial decode. */
+    for (cut = 1; cut < png.len; cut++) {
+        write_file(png_path, png.data, cut);
+        total++;
+        if (tiu_cmd_img_convert(4, argv) != TIU_OK) rejected++;
+    }
+    ok(rejected == total, "every truncated PNG is refused");
+    ok(file_holds(bmp_path, SENTINEL, sizeof SENTINEL - 1),
+       "no truncated attempt touched the destination");
+
+    /* Noise has no signature and --from names none. */
+    write_file(png_path, "this is not an image", 20);
+    rc = tiu_cmd_img_convert(4, argv);
+    ok_rc(rc == TIU_E_FORMAT, "convert refuses input with no known signature", rc,
+          TIU_E_FORMAT);
+    ok(file_holds(bmp_path, SENTINEL, sizeof SENTINEL - 1),
+       "the signature refusal left the destination untouched");
+
+    tiu_buf_free(&png);
+    unlink(bmp_path);
+}
+
+/* ---- 15. convert: the usage refusals ---- */
+
+static void test_convert_usage(void) {
+    char *argv[6];
+    int rc;
+
+    write_icon_png();
+
+    argv[0] = png_path;
+    rc = tiu_cmd_img_convert(1, argv);
+    ok_rc(rc == TIU_E_USAGE, "convert without -o is a usage error", rc, TIU_E_USAGE);
+
+    /* A pipe has no suffix and a raw blob has no signature: --to is required. */
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = (char *)"-";
+    rc = tiu_cmd_img_convert(3, argv);
+    ok_rc(rc == TIU_E_USAGE, "-o - without --to is a usage error", rc, TIU_E_USAGE);
+
+    argv[3] = (char *)"--to";
+    argv[4] = (char *)"bmp";
+    argv[5] = (char *)"--json";
+    rc = tiu_cmd_img_convert(6, argv);
+    tiu_g.json = false;
+    ok_rc(rc == TIU_E_USAGE, "--json with -o - is a usage error", rc, TIU_E_USAGE);
+
+    /* An unknown extension names no encoder. */
+    argv[0] = png_path;
+    argv[1] = (char *)"-o";
+    argv[2] = (char *)"/tmp/ti-imgw-unused.xyz";
+    rc = tiu_cmd_img_convert(3, argv);
+    ok_rc(rc == TIU_E_USAGE, "an unknown output extension is a usage error", rc, TIU_E_USAGE);
+
+    /* A format nobody implements, named on either side. */
+    argv[2] = (char *)"/tmp/ti-imgw-unused.bmp";
+    argv[3] = (char *)"--to";
+    argv[4] = (char *)"webp";
+    rc = tiu_cmd_img_convert(5, argv);
+    ok_rc(rc == TIU_E_USAGE, "--to webp is a usage error", rc, TIU_E_USAGE);
+    argv[3] = (char *)"--from";
+    rc = tiu_cmd_img_convert(5, argv);
+    ok_rc(rc == TIU_E_USAGE, "--from webp is a usage error", rc, TIU_E_USAGE);
+
+    /* Two inputs. */
+    argv[0] = png_path;
+    argv[1] = png_path;
+    argv[2] = (char *)"-o";
+    argv[3] = (char *)"/tmp/ti-imgw-unused.bmp";
+    rc = tiu_cmd_img_convert(4, argv);
+    ok_rc(rc == TIU_E_USAGE, "two inputs are a usage error", rc, TIU_E_USAGE);
+
+    /* After -- nothing is an option, so -o is a second positional. */
+    argv[0] = (char *)"--";
+    argv[1] = png_path;
+    argv[2] = (char *)"-o";
+    argv[3] = (char *)"/tmp/ti-imgw-unused.bmp";
+    rc = tiu_cmd_img_convert(4, argv);
+    ok_rc(rc == TIU_E_USAGE, "-- ends the options and -o becomes an argument", rc,
+          TIU_E_USAGE);
+
+    argv[0] = png_path;
+    argv[1] = (char *)"--nonsense";
+    rc = tiu_cmd_img_convert(2, argv);
+    ok_rc(rc == TIU_E_USAGE, "an unknown option is a usage error", rc, TIU_E_USAGE);
+}
+
 int main(void) {
     tiu_img seed;
     tiu_buf bmp;
@@ -1043,6 +1516,13 @@ int main(void) {
     test_png_truncation();
     test_name_forms();
     test_add_stdin();
+    test_convert_roundtrip();
+    test_convert_inline();
+    test_convert_stdio();
+    test_convert_json();
+    test_convert_clobber_and_dry_run();
+    test_convert_bad_input();
+    test_convert_usage();
 
     close_container(&ref_raw, &ref_z);
     unlink(ref_path);
