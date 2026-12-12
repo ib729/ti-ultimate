@@ -12,6 +12,7 @@
  *     diagnostics), exercised at a handful of sizes so no quadratic I/O.
  */
 #include "cli.h"
+#include "cli/commands.h"
 #include "common/endian.h"
 #include "common/err.h"
 #include "flash/flash.h"
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define WINDOW_CAP  2048
@@ -59,8 +61,12 @@ static void okf(int cond, const char *what, long arg) {
 /* ---- temp directory and file builders ------------------------------------ */
 
 static char tmpdir[64];
-static char k_files[32][192];
+static char k_files[64][192];
 static int k_nfiles;
+
+static void remember(const char *path) {
+    if (k_nfiles < 64) snprintf(k_files[k_nfiles++], sizeof k_files[0], "%s", path);
+}
 
 static void make_tmpdir(void) {
     snprintf(tmpdir, sizeof tmpdir, "/tmp/ti-flash-XXXXXX");
@@ -82,7 +88,7 @@ static int write_file(const char *name, const uint8_t *data, size_t len) {
     if (!f) return -1;
     if (len && fwrite(data, 1, len, f) != len) { fclose(f); return -1; }
     if (fclose(f) != 0) return -1;
-    if (k_nfiles < 32) snprintf(k_files[k_nfiles++], sizeof k_files[0], "%s", path);
+    remember(path);
     return 0;
 }
 
@@ -98,7 +104,7 @@ static int write_image(const char *name, const uint8_t *prefix, size_t plen, uin
     fd = fileno(f);
     if (rc == 0 && ftruncate(fd, (off_t)total) != 0) rc = -1;
     if (fclose(f) != 0) rc = -1;
-    if (rc == 0 && k_nfiles < 32) snprintf(k_files[k_nfiles++], sizeof k_files[0], "%s", path);
+    if (rc == 0) remember(path);
     return rc;
 }
 
@@ -106,6 +112,76 @@ static void cleanup(void) {
     int i;
     for (i = 0; i < k_nfiles; i++) unlink(k_files[i]);
     rmdir(tmpdir);
+}
+
+/* ---- helpers: command outputs -------------------------------------------- */
+
+/* Like ok(), with the model or verb under test as a prefix. */
+static void okm(int cond, const char *prefix, const char *what) {
+    checks++;
+    if (!cond) {
+        failures++;
+        printf("FAIL  %s: %s\n", prefix, what);
+    }
+}
+
+/* Entered with tpath()'s static buffer when two paths are alive at once. */
+static void path_of(const char *name, char *dst, size_t cap) {
+    snprintf(dst, cap, "%s/%s", tmpdir, name);
+}
+
+/* One page of an image, instead of loading 33 or 132 MiB to look at it. */
+static int read_at(const char *path, uint64_t offset, uint8_t *dst, size_t len) {
+    FILE *f = fopen(path, "rb");
+    size_t got;
+    if (!f) return -1;
+    if (fseeko(f, (off_t)offset, SEEK_SET) != 0) { fclose(f); return -1; }
+    got = fread(dst, 1, len, f);
+    fclose(f);
+    return got == len ? 0 : -1;
+}
+
+static int file_size(const char *path, uint64_t *size) {
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    *size = (uint64_t)st.st_size;
+    return 0;
+}
+
+static bool same_content(const char *a, const char *b) {
+    static uint8_t ba[65536], bb[65536];
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    bool same = fa != NULL && fb != NULL;
+    while (same) {
+        size_t na = fread(ba, 1, sizeof ba, fa);
+        size_t nb = fread(bb, 1, sizeof bb, fb);
+        if (na != nb || memcmp(ba, bb, na) != 0) same = false;
+        if (na < sizeof ba) break;
+    }
+    if (fa) fclose(fa);
+    if (fb) fclose(fb);
+    return same;
+}
+
+/* The create verbs report on stderr; keep this test's own output clean. */
+static int k_saved_stderr = -1;
+
+static void mute_stderr(void) {
+    int fd = open("/dev/null", O_WRONLY);
+    if (fd < 0) return;
+    fflush(stderr);
+    k_saved_stderr = dup(2);
+    if (k_saved_stderr < 0) { close(fd); return; }
+    dup2(fd, 2);
+    close(fd);
+}
+
+static void unmute_stderr(void) {
+    fflush(stderr);
+    if (k_saved_stderr < 0) return;
+    dup2(k_saved_stderr, 2);
+    close(k_saved_stderr);
+    k_saved_stderr = -1;
 }
 
 /* ---- stdout capture (the command prints through fd 1) --------------------- */
@@ -827,6 +903,347 @@ static void test_usage(void) {
     tiu_g.json = false;
 }
 
+/* ---- ECC (src/flash/cmd_create.c) ---------------------------------------- */
+
+/* Declared here, not in flash.h: only the test needs to reach the packing. */
+void tiu_flash_ecc(const uint8_t *data, uint8_t ecc[3]);
+
+static void test_ecc_vectors(void) {
+    static uint8_t chunk[512];
+    uint8_t ecc[3];
+    unsigned b;
+    bool covered = true;
+
+    memset(chunk, 0x00, sizeof chunk);
+    tiu_flash_ecc(chunk, ecc);
+    ok(ecc[0] == 0xFF && ecc[1] == 0xFF && ecc[2] == 0xFF, "ecc: all 00 -> FF FF FF");
+
+    memset(chunk, 0xFF, sizeof chunk);
+    tiu_flash_ecc(chunk, ecc);
+    ok(ecc[0] == 0xFF && ecc[1] == 0xFF && ecc[2] == 0xFF, "ecc: all FF -> FF FF FF");
+
+    memset(chunk, 0x00, sizeof chunk);
+    chunk[0] = 0x01; /* bit 0 */
+    tiu_flash_ecc(chunk, ecc);
+    ok(ecc[0] == 0xAA && ecc[1] == 0xAA && ecc[2] == 0xAA, "ecc: bit 0 -> AA AA AA");
+
+    memset(chunk, 0x00, sizeof chunk);
+    chunk[511] = 0x80; /* bit 4095 */
+    tiu_flash_ecc(chunk, ecc);
+    ok(ecc[0] == 0x55 && ecc[1] == 0x55 && ecc[2] == 0x55, "ecc: bit 4095 -> 55 55 55");
+
+    /* Asymmetric inputs pin the six-bit rotation of the three bytes: word 1
+       belongs to the upper index group but the same low bit groups. */
+    memset(chunk, 0x00, sizeof chunk);
+    chunk[4] = 0x01; /* bit 32 */
+    tiu_flash_ecc(chunk, ecc);
+    ok(ecc[0] == 0x9A && ecc[1] == 0xAA && ecc[2] == 0xAA, "ecc: bit 32 -> 9A AA AA");
+
+    memset(chunk, 0x00, sizeof chunk);
+    chunk[0] = 0x12;
+    chunk[511] = 0x34;
+    tiu_flash_ecc(chunk, ecc);
+    ok(ecc[0] == 0x55 && ecc[1] == 0x55 && ecc[2] == 0x59, "ecc: two bytes -> 55 55 59");
+
+    /* Every one of the 4096 bit positions must reach a parity group, or a
+       single flipped bit would hash to the erased pattern. */
+    memset(chunk, 0x00, sizeof chunk);
+    for (b = 0; b < 4096 && covered; b++) {
+        chunk[b / 8] = (uint8_t)(1u << (b % 8));
+        tiu_flash_ecc(chunk, ecc);
+        if (ecc[0] == 0xFF && ecc[1] == 0xFF && ecc[2] == 0xFF) covered = false;
+        chunk[b / 8] = 0;
+    }
+    ok(covered, "ecc: every bit position reaches a parity group");
+}
+
+/* ---- CLI: flash create ---------------------------------------------------- */
+
+typedef struct {
+    const char *model;
+    const char *display;
+    uint16_t product;
+    uint16_t revision;
+    bool large;
+} fleet_case;
+
+/* Create each model, then read it back through the inspector: geometry,
+   product, features and partitions have to be exactly what flash info reports,
+   and the model name has to be the one flash.c prints. */
+static void test_create_roundtrip(void) {
+    static const fleet_case k_fleet[4] = {
+        { "touchpad",     "Touchpad",      0x0E, 0, false },
+        { "touchpad-cas", "Touchpad CAS",  0x0C, 2, false },
+        { "cx",           "CX (HW-A)",     0x10, 0, true },
+        { "cx-cas",       "CX CAS (HW-A)", 0x0F, 0, true }
+    };
+    /* Raw partition starts flash.c reports, in its own order. */
+    static const uint32_t k_small_parts[TIU_FLASH_PARTITIONS] = {
+        0x0, 0x4200, 0x15A800, 0x16B000, 0x210000
+    };
+    static const uint32_t k_large_parts[TIU_FLASH_PARTITIONS] = {
+        0x0, 0x21000, 0x2D6000, 0x339000, 0x420000
+    };
+    size_t c;
+
+    for (c = 0; c < sizeof k_fleet / sizeof k_fleet[0]; c++) {
+        const fleet_case *fc = &k_fleet[c];
+        char name[64], path[192], prefix[64], model_name[64];
+        char *argv[4];
+        uint8_t page[0x840], ecc[3];
+        tiu_flash_image img;
+        uint64_t written = 0;
+        uint64_t want = fc->large ? TIU_FLASH_SIZE_LARGE : TIU_FLASH_SIZE_SMALL;
+        uint64_t boot_page = fc->large ? 0x2D6000 : 0x15A800;
+        uint32_t raw_page = fc->large ? 0x840 : 0x210;
+        int i, parts_ok = 1;
+
+        snprintf(name, sizeof name, "create-%s.rom", fc->model);
+        path_of(name, path, sizeof path);
+        snprintf(prefix, sizeof prefix, "create %s", fc->model);
+        argv[0] = (char *)"--model";
+        argv[1] = (char *)fc->model;
+        argv[2] = (char *)"-o";
+        argv[3] = path;
+
+        tiu_g.json = false;
+        tiu_g.dry_run = false;
+        okm(tiu_cmd_flash_create(4, argv) == TIU_OK, prefix, "creation succeeds");
+        okm(file_size(path, &written) == 0 && written == want, prefix, "extent on disk");
+        okm(tiu_flash_inspect_file(path, &img) == TIU_OK, prefix, "inspector accepts it");
+        okm(img.size_bytes == want, prefix, "size agrees");
+        okm(img.page_data_bytes == (fc->large ? 2048u : 512u), prefix, "page data bytes agree");
+        okm(img.page_oob_bytes == (fc->large ? 64u : 16u), prefix, "page oob bytes agree");
+        okm(img.pages_per_block == (fc->large ? 64u : 32u), prefix, "pages per block agree");
+        okm(img.manuf.generation == TIU_FLASH_GEN_LEGACY, prefix, "generation is legacy");
+        okm(img.manuf.product_known && img.manuf.product == fc->product, prefix, "product agrees");
+        okm(img.manuf.revision == fc->revision, prefix, "revision agrees");
+        okm(img.manuf.features_present == fc->large, prefix, "features presence agrees");
+        okm(!fc->large || img.manuf.features == 0x005, prefix, "features word is HW-A");
+        okm(tiu_flash_model_name(&img.manuf, model_name, sizeof model_name)
+            && !strcmp(model_name, fc->display), prefix, "model name agrees with flash.c");
+        for (i = 0; i < TIU_FLASH_PARTITIONS; i++) {
+            uint32_t want_part = fc->large ? k_large_parts[i] : k_small_parts[i];
+            if (img.manuf.partition_bytes[i] != want_part) parts_ok = 0;
+        }
+        okm(img.manuf.partitions_present && parts_ok, prefix, "partition offsets");
+
+        /* The touched pages carry their own ECC in the spare area. */
+        okm(read_at(path, 0, page, raw_page) == 0, prefix, "first page readable");
+        tiu_flash_ecc(page, ecc);
+        okm(!memcmp(page + (fc->large ? 0x808 : 0x206), ecc, 3), prefix, "magic page ECC");
+
+        okm(read_at(path, 0x840, page, raw_page) == 0, prefix, "manuf page readable");
+        tiu_flash_ecc(page, ecc);
+        okm(!memcmp(page + (fc->large ? 0x808 : 0x206), ecc, 3), prefix, "manuf page ECC");
+        okm(page[raw_page - 1] == 0xFF, prefix, "manuf spare area stays erased");
+
+        okm(read_at(path, boot_page, page, raw_page) == 0, prefix, "bootdata page readable");
+        okm(tiu_rd32le(page) == 0x928CC6AAu, prefix, "bootdata signature");
+        okm(page[4] == 0x00 && page[0x1FF] == 0x00, prefix, "bootdata zeros");
+        okm(!fc->large || page[0x200] == 0xFF, prefix, "rest of a large bootdata page erased");
+        tiu_flash_ecc(page, ecc);
+        okm(!memcmp(page + (fc->large ? 0x808 : 0x206), ecc, 3), prefix, "bootdata page ECC");
+
+        okm(read_at(path, 0x1100, page, 4) == 0 && page[0] == 0xFF && page[3] == 0xFF,
+            prefix, "skeleton body is erased");
+        okm(read_at(path, want - 4, page, 4) == 0 && page[0] == 0xFF, prefix, "image ends erased");
+        unlink(path);
+    }
+}
+
+static void test_create_determinism(void) {
+    char a[192], b[192];
+    char *argv[4];
+    uint64_t sa = 0, sb = 0;
+
+    path_of("det-a.rom", a, sizeof a);
+    path_of("det-b.rom", b, sizeof b);
+    remember(a);
+    remember(b);
+    argv[0] = (char *)"--model";
+    argv[1] = (char *)"touchpad";
+    argv[2] = (char *)"-o";
+    tiu_g.json = false;
+    tiu_g.dry_run = false;
+    argv[3] = a;
+    ok(tiu_cmd_flash_create(4, argv) == TIU_OK, "determinism: first image");
+    argv[3] = b;
+    ok(tiu_cmd_flash_create(4, argv) == TIU_OK, "determinism: second image");
+    ok(file_size(a, &sa) == 0 && file_size(b, &sb) == 0 && sa == sb, "determinism: same size");
+    ok(same_content(a, b), "determinism: byte-identical images");
+    unlink(a);
+    unlink(b);
+}
+
+static void test_create_clobber(void) {
+    static const char k_keep[] = "keep me\n";
+    char path[192], fresh[192];
+    uint8_t back[sizeof k_keep];
+    char *argv[5];
+    uint64_t size = 0;
+    int saved_in, devnull;
+
+    path_of("existing.rom", path, sizeof path);
+    path_of("fresh.rom", fresh, sizeof fresh);
+    remember(fresh);
+    ok(write_file("existing.rom", (const uint8_t *)k_keep, sizeof k_keep - 1) == 0,
+       "clobber: sentinel written");
+
+    /* No tty on stdin means no confirmation can be asked for, so -f is
+       required; the file must survive the refusal untouched. */
+    saved_in = dup(0);
+    devnull = open("/dev/null", O_RDONLY);
+    if (devnull >= 0) dup2(devnull, 0);
+    if (devnull >= 0) close(devnull);
+    argv[0] = (char *)"--model";
+    argv[1] = (char *)"touchpad";
+    argv[2] = (char *)"-o";
+    argv[3] = path;
+    tiu_g.json = false;
+    tiu_g.dry_run = false;
+    ok(tiu_cmd_flash_create(4, argv) == TIU_E_USAGE, "clobber: refuses without -f");
+    ok(file_size(path, &size) == 0 && size == sizeof k_keep - 1, "clobber: sentinel size kept");
+    ok(read_at(path, 0, back, sizeof k_keep - 1) == 0
+       && !memcmp(back, k_keep, sizeof k_keep - 1), "clobber: sentinel content kept");
+
+    /* -n reports and writes nothing, whether or not the output exists. */
+    argv[4] = (char *)"-n";
+    argv[3] = fresh;
+    ok(tiu_cmd_flash_create(5, argv) == TIU_OK, "dry run: exits 0");
+    ok(tiu_g.dry_run == true, "dry run: -n is recognised");
+    ok(file_size(fresh, &size) != 0, "dry run: creates nothing");
+    tiu_g.dry_run = false;
+    argv[3] = path;
+    ok(tiu_cmd_flash_create(5, argv) == TIU_OK, "dry run: existing output exits 0");
+    ok(file_size(path, &size) == 0 && size == sizeof k_keep - 1,
+       "dry run: existing file untouched");
+    ok(read_at(path, 0, back, sizeof k_keep - 1) == 0
+       && !memcmp(back, k_keep, sizeof k_keep - 1), "dry run: existing content untouched");
+    tiu_g.dry_run = false;
+
+    /* -f replaces it; the long forms of both options name the same target. */
+    {
+        char longopt[256];
+        char *forced[3];
+        snprintf(longopt, sizeof longopt, "--output=%s", path);
+        forced[0] = (char *)"--model=touchpad";
+        forced[1] = (char *)"-f";
+        forced[2] = longopt;
+        ok(tiu_cmd_flash_create(3, forced) == TIU_OK, "clobber: -f replaces it");
+    }
+    ok(file_size(path, &size) == 0 && size == TIU_FLASH_SIZE_SMALL, "clobber: image written");
+    unlink(path);
+    if (saved_in >= 0) {
+        dup2(saved_in, 0);
+        close(saved_in);
+    }
+}
+
+static void test_create_json(void) {
+    char path[192];
+    char *argv[5];
+    uint64_t size = 0;
+    int rc;
+
+    path_of("json.rom", path, sizeof path);
+    remember(path);
+    argv[0] = (char *)"--model";
+    argv[1] = (char *)"touchpad";
+    argv[2] = (char *)"-o";
+    argv[3] = path;
+    argv[4] = (char *)"--json";
+    tiu_g.json = false;
+    tiu_g.dry_run = false;
+    if (begin_capture() != 0) { ok(0, "json: capture setup"); return; }
+    rc = tiu_cmd_flash_create(5, argv);
+    if (end_capture() != 0) { ok(0, "json: capture readback"); return; }
+    ok(rc == TIU_OK, "json: create succeeds");
+    ok(out_is_one_document(), "json: stdout is exactly one document");
+    ok(out_has("\"model\": \"Touchpad\""), "json: model");
+    ok(out_has("\"product\": 14"), "json: product");
+    ok(out_has("\"revision\": 0"), "json: revision");
+    ok(out_has("\"size_bytes\": 34603008"), "json: size");
+    ok(out_has("\"page_data_bytes\": 512"), "json: page data");
+    ok(out_has("\"page_oob_bytes\": 16"), "json: page oob");
+    ok(out_has("\"dry_run\": false"), "json: dry run flag");
+    ok(!out_has("\"features\""), "json: no features on a small model");
+    ok(file_size(path, &size) == 0 && size == TIU_FLASH_SIZE_SMALL, "json: image written");
+    tiu_g.json = false;
+    unlink(path);
+}
+
+static void test_create_stdout(void) {
+    char *argv[4];
+    const uint8_t *bytes;
+    int rc;
+
+    argv[0] = (char *)"--model";
+    argv[1] = (char *)"touchpad";
+    argv[2] = (char *)"-o";
+    argv[3] = (char *)"-";
+    tiu_g.json = false;
+    tiu_g.dry_run = false;
+    if (begin_capture() != 0) { ok(0, "stdout: capture setup"); return; }
+    rc = tiu_cmd_flash_create(4, argv);
+    if (end_capture() != 0) { ok(0, "stdout: capture readback"); return; }
+    ok(rc == TIU_OK, "stdout: -o - succeeds");
+    ok(k_outlen > 0x848, "stdout: the image reaches stdout");
+    if (k_outlen > 0x848) {
+        bytes = (const uint8_t *)k_out;
+        ok(tiu_rd32le(bytes) == 0x796EB03Cu, "stdout: manufacturer magic");
+        ok(tiu_rd16le(bytes + 0x844) == 0x000E, "stdout: product word");
+        ok(tiu_rd16le(bytes + 0x846) == 0x0000, "stdout: revision word");
+    }
+}
+
+static void test_create_usage(void) {
+    char path[192];
+    uint64_t size = 0;
+    char *noargs[1] = { NULL };
+    char *no_model[2];
+    char *no_output[2] = { (char *)"--model", (char *)"cx" };
+    char *unknown_model[4];
+    char *positional[1] = { (char *)"stray" };
+    char *badopt[4];
+    char *twice[6] = { (char *)"--model", (char *)"cx", (char *)"--model", (char *)"cx-cas",
+                       (char *)"-o", NULL };
+    char *out_twice[6] = { (char *)"--model", (char *)"cx", (char *)"-o", NULL,
+                           (char *)"-o", NULL };
+    char *json_stdout[5] = { (char *)"--model", (char *)"cx", (char *)"-o", (char *)"-",
+                             (char *)"--json" };
+
+    path_of("usage.rom", path, sizeof path);
+    remember(path);
+    no_model[0] = (char *)"-o";
+    no_model[1] = path;
+    unknown_model[0] = (char *)"--model";
+    unknown_model[1] = (char *)"nope";
+    unknown_model[2] = (char *)"-o";
+    unknown_model[3] = path;
+    badopt[0] = (char *)"--model";
+    badopt[1] = (char *)"cx";
+    badopt[2] = (char *)"--bogus";
+    badopt[3] = path;
+    twice[5] = path;
+    out_twice[3] = path;
+    out_twice[5] = path;
+    tiu_g.json = false;
+    tiu_g.dry_run = false;
+    ok(tiu_cmd_flash_create(0, noargs) == TIU_E_USAGE, "create: no arguments");
+    ok(tiu_cmd_flash_create(2, no_model) == TIU_E_USAGE, "create: -o without --model");
+    ok(tiu_cmd_flash_create(2, no_output) == TIU_E_USAGE, "create: --model without -o");
+    ok(tiu_cmd_flash_create(4, unknown_model) == TIU_E_USAGE, "create: unknown model");
+    ok(tiu_cmd_flash_create(1, positional) == TIU_E_USAGE, "create: positional argument");
+    ok(tiu_cmd_flash_create(4, badopt) == TIU_E_USAGE, "create: unknown option");
+    ok(tiu_cmd_flash_create(6, twice) == TIU_E_USAGE, "create: model given twice");
+    ok(tiu_cmd_flash_create(6, out_twice) == TIU_E_USAGE, "create: output given twice");
+    ok(tiu_cmd_flash_create(5, json_stdout) == TIU_E_USAGE, "create: --json needs -o FILE");
+    ok(file_size(path, &size) != 0, "create: usage errors write nothing");
+    tiu_g.json = false;
+    tiu_g.dry_run = false;
+}
+
 int main(void) {
     make_tmpdir();
 
@@ -839,6 +1256,18 @@ int main(void) {
     test_cli_images();
     test_cli_rejections();
     test_usage();
+
+    /* Writer: ECC vectors first, then the command itself. It reports on
+       stderr and this test's own output has to stay clean. */
+    test_ecc_vectors();
+    mute_stderr();
+    test_create_roundtrip();
+    test_create_determinism();
+    test_create_clobber();
+    test_create_json();
+    test_create_stdout();
+    test_create_usage();
+    unmute_stderr();
 
     cleanup();
     if (failures) printf("flash: %d of %d checks failed\n", failures, checks);

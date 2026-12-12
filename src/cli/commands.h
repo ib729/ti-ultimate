@@ -37,6 +37,7 @@ int tiu_cmd_img_list(int argc, char **argv);
 int tiu_cmd_img_info(int argc, char **argv);
 int tiu_cmd_img_extract(int argc, char **argv);
 int tiu_cmd_flash_info(int argc, char **argv);
+int tiu_cmd_flash_create(int argc, char **argv);
 int tiu_cmd_img_add(int argc, char **argv);
 int tiu_cmd_img_rm(int argc, char **argv);
 int tiu_cmd_dev_key(int argc, char **argv);

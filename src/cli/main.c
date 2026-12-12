@@ -54,7 +54,7 @@ static const tiu_cmd k_cmds[] = {
     { "dev", "ping",    "",                  "check that the link is alive",        tiu_cmd_dev_ping,    true },
     { "dev", "sendos",  "FILE",              "send an OS bundle to the device",     tiu_cmd_dev_sendos,  true },
     { "flash", "info",  "IMAGE",             "describe a flash image",              tiu_cmd_flash_info,  true },
-    { "flash", "create","-o IMAGE",          "assemble a flash image",              cmd_todo,            false },
+    { "flash", "create","--model MODEL -o IMAGE", "assemble a flash image",         tiu_cmd_flash_create, true },
 };
 
 static size_t cmd_count(void) { return sizeof k_cmds / sizeof k_cmds[0]; }
