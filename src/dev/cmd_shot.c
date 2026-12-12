@@ -24,8 +24,9 @@
  * 16-bit pixels:
  *   a negative count copies (-count + 1) units from the stream literally;
  *   a count of zero or more repeats the next unit (count + 1) times.
- * A stream that ends short, or a run that does not fit the frame, is a corrupt
- * image and is refused: there is no partial picture.
+ * A stream that ends short, a run that does not fit the frame, or bytes left
+ * over once the frame is full, is a corrupt image and is refused: there is no
+ * partial picture.
  *
  * Pixels are RGB565, little-endian per pixel, so a saturated red (0xF800) on the
  * wire is 00 F8.  The output is an 8-bit truecolour PNG, one IDAT, filter 0 on
@@ -218,6 +219,13 @@ TIU_SHOT_FN int shot_rle_decode(const uint8_t *in, size_t in_len, uint8_t *out,
         tiu_error_set(TIU_E_FORMAT, "screen stream: ends at %zu of %zu pixel bytes", at, out_cap);
         return TIU_E_FORMAT;
     }
+    /* The frame is full, so anything still here is a record the device should
+       not have sent: a stream with a tail is not the image it announced. */
+    if (used < in_len) {
+        tiu_error_set(TIU_E_FORMAT, "screen stream: %zu trailing bytes after full frame",
+                      in_len - used);
+        return TIU_E_FORMAT;
+    }
     if (written) *written = at;
     return TIU_OK;
 }
@@ -362,6 +370,16 @@ static int shot_capture(tiu_session *s, shot_frame *f, tiu_buf *enc) {
         rc = call_fail(rc, "cannot read the screen");
         goto out;
     }
+    /* The device answers a capture request with the 0x01 code the request
+       carried; anything else is a refusal or an answer to something else, and
+       reading it as geometry would invent a screen. */
+    if (rep.len < 1 || rep.data[0] != 0x01) {
+        tiu_error_set(TIU_E_FORMAT,
+                      "screen: the reply starts with 0x%02X, not the 0x01 capture code",
+                      rep.len ? rep.data[0] : 0);
+        rc = TIU_E_FORMAT;
+        goto out;
+    }
     rc = shot_parse_header(rep.data, rep.len, f);
     if (rc) goto out;
     rc = tiu_buf_reserve(enc, f->encoded);
@@ -378,6 +396,16 @@ static int shot_capture(tiu_session *s, shot_frame *f, tiu_buf *enc) {
         }
         if (rep.len < 1) {
             tiu_error_set(TIU_E_FORMAT, "screen: empty reply with %zu bytes still to come", left);
+            rc = TIU_E_FORMAT;
+            goto out;
+        }
+        /* A continuation packet is one 0x02 contents code and then image
+           bytes; another record arriving mid-stream means the reply sequence
+           is not the one the header announced. */
+        if (enc->len > 0 && rep.data[0] != 0x02) {
+            tiu_error_set(TIU_E_FORMAT,
+                          "screen: continuation packet starts with 0x%02X, not the 0x02 "
+                          "contents code", rep.data[0]);
             rc = TIU_E_FORMAT;
             goto out;
         }
@@ -419,9 +447,11 @@ int tiu_cmd_dev_shot(int argc, char **argv) {
     uint8_t *raw = NULL;
     struct stat st;
     char size[32];
+    char detail[TIU_ERRMSG];
     int rc, i, only_pos = 0;
 
     memset(&f, 0, sizeof f);
+    detail[0] = '\0';
     tiu_buf_init(&enc);
     tiu_buf_init(&png);
 
@@ -480,14 +510,40 @@ int tiu_cmd_dev_shot(int argc, char **argv) {
         fprintf(stderr, "ti: %s %s\n", tiu_g.dry_run ? "would destroy" : "replacing", out_path);
     }
 
+    /* A dry run has nothing to prove about the link, so nothing is opened, no
+       screen is asked for and no frame is decoded: it says what it would do. */
+    if (tiu_g.dry_run) {
+        fprintf(stderr, "ti: would capture the screen into %s\n",
+                strcmp(out_path, "-") ? out_path : "stdout");
+        if (tiu_g.json) {
+            tiu_json j;
+            tiu_json_init(&j);
+            tiu_json_obj_open(&j);
+            tiu_json_key(&j, "output");
+            tiu_json_str(&j, out_path);
+            tiu_json_key(&j, "dry_run");
+            tiu_json_bool(&j, true);
+            tiu_json_obj_close(&j);
+            printf("%s\n", tiu_json_text(&j));
+            tiu_json_free(&j);
+        }
+        return TIU_OK;
+    }
+
     rc = dev_open(&s);
     if (rc != TIU_OK) goto out;
 
     tiu_progress("capturing the screen");
     rc = shot_capture(s, &f, &enc);
+    /* A disconnect that fails clears the error, so take the capture's own words
+       before the session goes away and can wipe them. */
+    if (rc != TIU_OK) snprintf(detail, sizeof detail, "%s", tiu_err.msg);
     tiu_session_close(s);
     s = NULL;
-    if (rc != TIU_OK) goto out;
+    if (rc != TIU_OK) {
+        if (detail[0]) tiu_error_set(rc, "%s", detail);
+        goto out;
+    }
 
     raw = tiu_alloc(f.raw);
     if (raw == NULL) { rc = TIU_E_IO; goto out; }
@@ -497,16 +553,10 @@ int tiu_cmd_dev_shot(int argc, char **argv) {
     if (rc != TIU_OK) goto out;
 
     tiu_fmt_size(size, sizeof size, png.len);
-    if (tiu_g.dry_run) {
-        fprintf(stderr, "ti: would write a %ux%u screen to %s (%s)\n",
-                (unsigned)f.width, (unsigned)f.height,
-                strcmp(out_path, "-") ? out_path : "stdout", size);
-    } else {
-        rc = tiu_write_atomic(out_path, png.data, png.len);
-        if (rc != TIU_OK) goto out;
-        tiu_progress("shot %ux%u -> %s (%s)", (unsigned)f.width, (unsigned)f.height,
-                     strcmp(out_path, "-") ? out_path : "stdout", size);
-    }
+    rc = tiu_write_atomic(out_path, png.data, png.len);
+    if (rc != TIU_OK) goto out;
+    tiu_progress("shot %ux%u -> %s (%s)", (unsigned)f.width, (unsigned)f.height,
+                 strcmp(out_path, "-") ? out_path : "stdout", size);
 
     if (tiu_g.json) {
         tiu_json j;

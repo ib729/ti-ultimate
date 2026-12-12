@@ -28,10 +28,11 @@ static int dev_open(tiu_session **out) {
     return TIU_E_DEVICE;
 }
 
-static int dev_fail(const char *fmt, ...) {
-    char detail[TIU_ERRMSG], what[TIU_ERRMSG];
+/* The session's own words have to be taken before the session goes away: a
+   disconnect that fails clears the error, which would hide what went wrong. */
+static int dev_fail(const char *detail, const char *fmt, ...) {
+    char what[TIU_ERRMSG];
     va_list ap;
-    snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "request rejected");
     va_start(ap, fmt);
     vsnprintf(what, sizeof what, fmt, ap);
     va_end(ap);
@@ -51,6 +52,7 @@ int tiu_cmd_dev_ls(int argc, char **argv) {
     tiu_dev_list list;
     tiu_json j;
     char name[256];
+    char detail[TIU_ERRMSG];
     int rc, i, only_pos = 0, npos = 0;
 
     for (i = 0; i < argc; i++) {
@@ -67,11 +69,12 @@ int tiu_cmd_dev_ls(int argc, char **argv) {
     list.v = NULL;
     list.n = 0;
     rc = tiu_fs_list(s, path, &list);
+    snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "request rejected");
     tiu_session_close(s);
     s = NULL;
     if (rc != TIU_OK) {
         tiu_dev_list_free(&list);
-        return dev_fail("cannot list %s", path);
+        return dev_fail(detail, "cannot list %s", path);
     }
 
     /* The device returns its own order; sort like ls so output is stable. */

@@ -162,6 +162,13 @@ static int sk_frame(tiu_session *s, sk_packet *f, bool *got) {
         tiu_error_set(TIU_E_DEVICE, "link: bad frame magic 0x%04X", tiu_rd16be(s->raw));
         return TIU_E_FORMAT;
     }
+    /* Before the length field is believed: a header that does not add up says
+       nothing trustable about how many bytes follow, so a bogus big data_size
+       must not be able to stall the read. */
+    if (tiu_link_header_checksum(s->raw) != s->raw[15]) {
+        tiu_error_set(TIU_E_DEVICE, "link: bad header checksum");
+        return TIU_E_FORMAT;
+    }
     body = s->raw[12];
     if (body == 0xFF) {
         rc = sk_read_exact(s, s->raw + TIU_LINK_HDR, 4, &idle);
@@ -178,10 +185,6 @@ static int sk_frame(tiu_session *s, sk_packet *f, bool *got) {
         rc = sk_read_exact(s, s->raw + TIU_LINK_HDR + prefix, body, &idle);
         if (rc) return rc;
         if (idle) return sk_truncated();
-    }
-    if (tiu_link_header_checksum(s->raw) != s->raw[15]) {
-        tiu_error_set(TIU_E_DEVICE, "link: bad header checksum");
-        return TIU_E_FORMAT;
     }
     if (tiu_link_data_checksum(s->raw + TIU_LINK_HDR, prefix + body) != tiu_rd16be(s->raw + 10)) {
         tiu_error_set(TIU_E_DEVICE, "link: bad data checksum");
@@ -300,13 +303,23 @@ static int sk_send(tiu_session *s, const void *data, size_t n) {
         rc = sk_frame(s, &f, NULL);
         if (rc) return rc;
         if (sk_is_ack(&f.hd)) {
-            if (f.hd.dst_sid != s->host_sid) continue;   /* stale acknowledgement */
+            /* Both fields have to point at the packet just sent.  A control
+               frame for another service, or for an older sequence, is left
+               over from an earlier exchange and is not an answer to this one. */
+            if (f.hd.dst_sid != s->host_sid || f.hd.seq != s->seq) continue;
             if (f.hd.src_sid == TIU_SID_NACK) {
                 tiu_error_set(TIU_E_DEVICE, "link: the device refused packet %u", (unsigned)s->seq);
                 return TIU_E_DEVICE;
             }
             if (++s->seq == 0) s->seq = 1;
             return TIU_OK;
+        }
+        if (f.hd.dst_sid == s->host_sid && f.hd.dst_addr == s->host_addr) {
+            /* The answer overtook the acknowledgement of the packet that asked
+               for it.  The link is out of step: refusing this packet would
+               throw away the only copy of the reply, so stop and say so. */
+            tiu_error_set(TIU_E_DEVICE, "link: received unexpected reply before ack");
+            return TIU_E_DEVICE;
         }
         rc = sk_pass_over(s, &f);
         if (rc) return rc;

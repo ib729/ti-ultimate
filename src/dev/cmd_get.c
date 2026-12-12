@@ -7,8 +7,11 @@
 #include "dev/fs.h"
 #include "dev/session.h"
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int bad(const char *fmt, ...) {
     va_list ap;
@@ -16,8 +19,14 @@ static int bad(const char *fmt, ...) {
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
-    fputs("\nusage: ti dev get PATH [-o FILE]\n", stderr);
+    fputs("\nusage: ti dev get PATH [-o FILE] [-f]\n", stderr);
     return TIU_E_USAGE;
+}
+
+static bool read_yes(void) {
+    char line[16];
+    if (!fgets(line, sizeof line, stdin)) return false;
+    return line[0] == 'y' || line[0] == 'Y';
 }
 
 static int dev_open(tiu_session **out) {
@@ -31,9 +40,11 @@ static int dev_open(tiu_session **out) {
 
 int tiu_cmd_dev_get(int argc, char **argv) {
     const char *src = NULL, *dst = NULL;
+    bool force = false;
     tiu_session *s = NULL;
     tiu_buf data;
     tiu_json j;
+    struct stat st;
     char size[32];
     int rc, i, only_pos = 0, npos = 0;
 
@@ -41,7 +52,9 @@ int tiu_cmd_dev_get(int argc, char **argv) {
         const char *t = argv[i];
         if (!only_pos && !strcmp(t, "--")) { only_pos = 1; continue; }
         if (!only_pos && t[0] == '-' && t[1]) {
-            if (!strcmp(t, "-o") || !strcmp(t, "--output")) {
+            if (!strcmp(t, "-f") || !strcmp(t, "--force")) {
+                force = true;
+            } else if (!strcmp(t, "-o") || !strcmp(t, "--output")) {
                 if (i + 1 >= argc) return bad("%s needs a file name", t);
                 if (dst) return bad("destination given twice");
                 dst = argv[++i];
@@ -65,6 +78,9 @@ int tiu_cmd_dev_get(int argc, char **argv) {
     }
     if (!src) return bad("missing device path");
     if (!src[0]) return bad("empty device path");
+    /* "-" reads as stdout everywhere else in this CLI; on the device side it
+       would be a file with that name, so refuse the ambiguity. */
+    if (!strcmp(src, "-")) return bad("the device path cannot be -");
     if (!dst) dst = "-";
     if (!dst[0]) return bad("empty output path");
     if (tiu_g.json && !strcmp(dst, "-")) return bad("--json needs -o FILE");
@@ -76,11 +92,14 @@ int tiu_cmd_dev_get(int argc, char **argv) {
     rc = tiu_fs_get(s, src, &data);
     if (rc != TIU_OK) {
         char detail[TIU_ERRMSG];
+        int real = rc;
         snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "request rejected");
         tiu_session_close(s);
         tiu_buf_free(&data);
-        tiu_error_set(TIU_E_DEVICE, "cannot read %s: %s", src, detail);
-        return TIU_E_DEVICE;
+        /* The device's answer was a format or I/O fault, not a missing link:
+           keep the code tiu_fs_get chose and only add the path to the words. */
+        tiu_error_set(real, "cannot read %s: %s", src, detail);
+        return real;
     }
     tiu_session_close(s);
     s = NULL;
@@ -90,6 +109,19 @@ int tiu_cmd_dev_get(int argc, char **argv) {
         fprintf(stderr, "ti: would write %s (%s) to %s\n", src, size,
                 strcmp(dst, "-") ? dst : "stdout");
     } else {
+        if (strcmp(dst, "-") != 0 && stat(dst, &st) == 0 && !force) {
+            if (!isatty(STDIN_FILENO)) {
+                tiu_buf_free(&data);
+                return bad("%s exists: pass -f to overwrite it", dst);
+            }
+            fprintf(stderr, "ti: %s exists: overwrite? [y/N] ", dst);
+            fflush(stderr);
+            if (!read_yes()) {
+                fprintf(stderr, "ti: left %s alone\n", dst);
+                tiu_buf_free(&data);
+                return TIU_OK;
+            }
+        }
         /* Written under a temporary name and renamed, so no half a file is left behind. */
         rc = tiu_write_atomic(dst, data.data, data.len);
         if (rc != TIU_OK) {
