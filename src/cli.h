@@ -21,6 +21,7 @@ typedef struct {
     const char *args;
     const char *summary;
     tiu_fn fn;
+    bool has_json; /* the verb can emit a JSON document on stdout */
 } tiu_cmd;
 
 typedef struct {

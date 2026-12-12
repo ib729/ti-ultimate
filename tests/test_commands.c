@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define FIXTURE "tests/fixtures/hello.tns"
@@ -22,6 +23,63 @@ static void ok(int cond, const char *what) {
         failures++;
         printf("FAIL  %s\n", what);
     }
+}
+
+/* The dispatcher lives in main(), which no test links. Run the real binary
+   and look at its exit code and its two streams. */
+typedef struct {
+    int code;
+    char out[512];
+    char err[512];
+} probe;
+
+static void slurp(int fd, char *dst, size_t cap) {
+    ssize_t n;
+    size_t used = 0;
+    if (lseek(fd, 0, SEEK_SET) < 0) { dst[0] = '\0'; return; }
+    while (used + 1 < cap
+           && (n = read(fd, dst + used, cap - 1 - used)) > 0) {
+        used += (size_t)n;
+    }
+    dst[used] = '\0';
+}
+
+static probe run_ti(char *const argv[]) {
+    probe p;
+    char out_path[] = "/tmp/ti-dispatch-out-XXXXXX";
+    char err_path[] = "/tmp/ti-dispatch-err-XXXXXX";
+    int fo, fe, status = 0;
+    pid_t pid;
+
+    p.code = -1;
+    p.out[0] = '\0';
+    p.err[0] = '\0';
+    fo = mkstemp(out_path);
+    fe = mkstemp(err_path);
+    if (fo < 0 || fe < 0) {
+        if (fo >= 0) close(fo);
+        if (fe >= 0) close(fe);
+        return p;
+    }
+    pid = fork();
+    if (pid == 0) {
+        dup2(fo, STDOUT_FILENO);
+        dup2(fe, STDERR_FILENO);
+        close(fo);
+        close(fe);
+        execv("./ti", argv);
+        _exit(127);
+    }
+    if (pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status)) {
+        p.code = WEXITSTATUS(status);
+    }
+    slurp(fo, p.out, sizeof p.out);
+    slurp(fe, p.err, sizeof p.err);
+    close(fo);
+    close(fe);
+    unlink(out_path);
+    unlink(err_path);
+    return p;
 }
 
 int main(void) {
@@ -65,6 +123,36 @@ int main(void) {
     tiu_buf_free(&a);
     tiu_buf_free(&b);
     unlink(tmp);
+
+    /* Dispatch rules, which only the real binary can answer. */
+    if (access("./ti", X_OK) != 0) {
+        printf("skip  ./ti not built, dispatcher checks skipped\n");
+    } else {
+        char *bogus_group[] = { (char *)"ti", (char *)"bogus", (char *)"--help", NULL };
+        char *bogus_opt[] = { (char *)"ti", (char *)"--bogus", NULL };
+        char *json_refused[] = { (char *)"ti", (char *)"--json", (char *)"tns",
+                                 (char *)"create", NULL };
+        char *combined[] = { (char *)"ti", (char *)"-qn", (char *)"tns",
+                             (char *)"--help", NULL };
+        probe p;
+
+        p = run_ti(bogus_group);
+        ok(p.code == TIU_E_USAGE, "an unknown group is a usage error, even with --help");
+        ok(strstr(p.out, "usage: ti bogus") == NULL, "an unknown group gets no usage page");
+
+        p = run_ti(bogus_opt);
+        ok(p.code == TIU_E_USAGE, "an unknown global option is a usage error");
+        ok(strstr(p.out, "usage: ti --bogus") == NULL && strstr(p.err, "--bogus") != NULL,
+           "an unknown global option is named, not turned into a group page");
+
+        p = run_ti(json_refused);
+        ok(p.code == TIU_E_USAGE, "--json on a verb without json output fails");
+        ok(p.out[0] == '\0', "a refused --json writes nothing to stdout");
+
+        p = run_ti(combined);
+        ok(p.code == TIU_OK, "combined global short flags parse");
+        ok(strstr(p.out, "usage: ti tns") != NULL, "-qn tns --help prints the group page");
+    }
 
     if (failures) printf("test_commands: %d of %d checks failed\n", failures, checks);
     else printf("test_commands: %d checks, 0 failures\n", checks);
