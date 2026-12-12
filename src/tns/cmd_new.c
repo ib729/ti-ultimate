@@ -300,9 +300,11 @@ int tiu_cmd_tns_new(int argc, char **argv) {
     if (rc != TIU_OK) goto done;
     rc = tiu_check_write(out_path);
     if (rc != TIU_OK) goto done;
-    rc = tiu_write_atomic(out_path, out.data, out.len);
+    if (!tiu_g.dry_run) rc = tiu_write_atomic(out_path, out.data, out.len);
     if (rc != TIU_OK) goto done;
-    tiu_progress("wrote %s (%zu lines, %zu bytes)", out_path, lines, out.len);
+    if (!tiu_g.dry_run) {
+        tiu_progress("wrote %s (%zu lines, %zu bytes)", out_path, lines, out.len);
+    }
 
 done:
     tiu_buf_free(&text);

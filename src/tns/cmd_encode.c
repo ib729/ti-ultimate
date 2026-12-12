@@ -162,12 +162,14 @@ int tiu_cmd_doc_encode(int argc, char **argv) {
 
     rc = tiu_check_write(out_path);
     if (rc != TIU_OK) goto out;
-    rc = tiu_io_write(out_path, out.data, out.len);
+    if (!tiu_g.dry_run) rc = tiu_io_write(out_path, out.data, out.len);
     if (rc != TIU_OK) goto out;
 
     tiu_fmt_size(size, sizeof size, out.len);
-    tiu_progress("encoded %s -> %s (%s)", in_path,
-                 strcmp(out_path, "-") ? out_path : "stdout", size);
+    if (!tiu_g.dry_run) {
+        tiu_progress("encoded %s -> %s (%s)", in_path,
+                     strcmp(out_path, "-") ? out_path : "stdout", size);
+    }
     if (json) rc = emit_json(in_path, out_path, out.len);
 
 out:

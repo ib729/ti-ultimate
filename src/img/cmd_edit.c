@@ -681,8 +681,10 @@ int tiu_cmd_img_add(int argc, char **argv) {
     version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
     rc = tiu_zip_write(items, total, version, &out);
     if (rc == TIU_OK) rc = tiu_check_write(a.file);
-    if (rc == TIU_OK) rc = tiu_write_atomic(a.file, out.data, out.len);
-    if (rc == TIU_OK) {
+    if (rc == TIU_OK && !tiu_g.dry_run) {
+        rc = tiu_write_atomic(a.file, out.data, out.len);
+    }
+    if (rc == TIU_OK && !tiu_g.dry_run) {
         tiu_progress("added image %s to %s (%ux%u pixels)", member, a.file, img.width,
                      img.height);
     }
@@ -784,8 +786,10 @@ int tiu_cmd_img_rm(int argc, char **argv) {
     version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
     rc = tiu_zip_write(items, kept, version, &out);
     if (rc == TIU_OK) rc = tiu_check_write(a.file);
-    if (rc == TIU_OK) rc = tiu_write_atomic(a.file, out.data, out.len);
-    if (rc == TIU_OK) {
+    if (rc == TIU_OK && !tiu_g.dry_run) {
+        rc = tiu_write_atomic(a.file, out.data, out.len);
+    }
+    if (rc == TIU_OK && !tiu_g.dry_run) {
         tiu_progress("removed image %s from %s (%zu entries left)", member, a.file, kept);
     }
 

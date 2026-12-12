@@ -791,9 +791,9 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
         if (rc != TIU_OK) goto done;
         rc = tiu_check_write(file);
         if (rc != TIU_OK) goto done;
-        rc = tiu_write_atomic(file, out.data, out.len);
+        if (!tiu_g.dry_run) rc = tiu_write_atomic(file, out.data, out.len);
         if (rc != TIU_OK) goto done;
-        tiu_progress("wrote %d settings into %s", (int)nsets, file);
+        if (!tiu_g.dry_run) tiu_progress("wrote %d settings into %s", (int)nsets, file);
     }
 
 done:
