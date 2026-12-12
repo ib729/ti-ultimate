@@ -15,11 +15,12 @@ void tiu_fmt_hex(char *dst, size_t cap, const void *p, size_t n) {
     static const char *d = "0123456789abcdef";
     const uint8_t *b = p;
     size_t i, o = 0;
-    for (i = 0; i < n && o + 3 < cap; i++) {
+    if (!dst || cap == 0) return;
+    for (i = 0; i < n && o + 2 < cap; i++) {
         dst[o++] = d[b[i] >> 4];
         dst[o++] = d[b[i] & 0xF];
     }
-    dst[o < cap ? o : cap - 1] = '\0';
+    dst[o] = '\0';
 }
 
 const char *tiu_method_name(uint16_t method) {

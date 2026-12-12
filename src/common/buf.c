@@ -35,6 +35,7 @@ int tiu_buf_reserve(tiu_buf *b, size_t need) {
 int tiu_buf_append(tiu_buf *b, const void *p, size_t n) {
     int rc;
     if (n == 0) return TIU_OK;
+    if (n > (size_t)-1 - b->len) { tiu_error_set(TIU_E_IO, "buffer too large"); return TIU_E_IO; }
     rc = tiu_buf_reserve(b, b->len + n);
     if (rc) return rc;
     memcpy(b->data + b->len, p, n);
@@ -51,6 +52,10 @@ int tiu_buf_appendf(tiu_buf *b, const char *fmt, ...) {
     n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
     if (n < 0) { tiu_error_set(TIU_E_IO, "format error"); return TIU_E_IO; }
+    if ((size_t)n >= (size_t)-1 - b->len) {
+        tiu_error_set(TIU_E_IO, "buffer too large");
+        return TIU_E_IO;
+    }
     if (tiu_buf_reserve(b, b->len + (size_t)n + 1)) return TIU_E_IO;
     va_start(ap, fmt);
     vsnprintf((char *)b->data + b->len, (size_t)n + 1, fmt, ap);
@@ -74,7 +79,7 @@ int tiu_buf_read_stdin(tiu_buf *out) { return read_stream(stdin, out); }
 int tiu_buf_read_file(const char *path, tiu_buf *out) {
     FILE *f;
     int rc;
-    if (!path) return TIU_E_USAGE;
+    if (!path) { tiu_error_set(TIU_E_USAGE, "null path"); return TIU_E_USAGE; }
     if (strcmp(path, "-") == 0) return tiu_buf_read_stdin(out);
     f = fopen(path, "rb");
     if (!f) { tiu_error_set(TIU_E_IO, "cannot open %s", path); return TIU_E_IO; }
