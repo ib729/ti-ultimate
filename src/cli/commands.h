@@ -46,4 +46,8 @@ int tiu_cmd_img_convert(int argc, char **argv);
 int tiu_cmd_dev_key(int argc, char **argv);
 int tiu_cmd_dev_sendos(int argc, char **argv);
 
+int tiu_cmd_ndless_info(int argc, char **argv);
+int tiu_cmd_ndless_extract(int argc, char **argv);
+int tiu_cmd_ndless_create(int argc, char **argv);
+
 #endif
