@@ -172,6 +172,26 @@ static void test_truncated(void) {
     CHECK(cut == sizeof g_stream, "every truncation of a good stream is refused");
 }
 
+/* A stream that fills the frame and then keeps going is not the image the
+   header announced: the tail is refused, never ignored. */
+static void test_trailing_bytes(void) {
+    uint8_t stream[sizeof g_stream + 2];
+    uint8_t frame[sizeof g_frame];
+    size_t written = 0, extra;
+    int rc;
+
+    memcpy(stream, g_stream, sizeof g_stream);
+    for (extra = 1; extra <= 2; extra++) {
+        memset(stream + sizeof g_stream, 0x00, extra);
+        memset(frame, 0xA5, sizeof frame);
+        rc = shot_rle_decode(stream, sizeof g_stream + extra, frame, sizeof frame, &written);
+        CHECK(rc == TIU_E_FORMAT, "bytes after a full frame are refused");
+        CHECK(strstr(tiu_err.msg, "trailing") != NULL,
+              "the error names the bytes behind the frame");
+        CHECK(written == 0, "a stream with a tail reports nothing written");
+    }
+}
+
 static void test_full_image(void) {
     uint8_t frame[sizeof g_frame];
     size_t written = 0;
@@ -196,9 +216,12 @@ static void mk_header_32(uint8_t *p, uint32_t encoded, unsigned w, unsigned h, u
 }
 
 /* A 13-byte header with a 16-bit length: width, height and depth sit two bytes
-   earlier. */
+   earlier.  Byte 0 is the 0x01 capture code in both readings: a reply that does
+   not start with it is not a screen, and the reader is the only place that can
+   still tell the two layouts apart. */
 static void mk_header_16(uint8_t *p, unsigned encoded, unsigned w, unsigned h, unsigned bpp) {
     memset(p, 0, 13);
+    p[0] = 0x01;
     tiu_wr16be(p + 1, (uint16_t)encoded);
     tiu_wr16be(p + 7, (uint16_t)w);
     tiu_wr16be(p + 9, (uint16_t)h);
@@ -260,6 +283,58 @@ static void test_header(void) {
     mk_header_32(hdr, 20, 4, 2, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
     CHECK(rc == TIU_OK, "the largest stream a small frame can need is accepted");
+}
+
+/* Every prefix of a header reply, not a chosen few: a cut reply is a corrupt
+   reply, and reading half a header would invent a screen.  The two layouts
+   overlap, which is exactly why the short ones have to be tried too: a cut at
+   13 or 14 bytes is long enough for the 16-bit reading, and what that reading
+   finds at those offsets is a zero width and a zero length, so it refuses.
+
+   What is not reachable from here: the reply's first byte must be the 0x01
+   capture code and every continuation packet the 0x02 contents code, but both
+   checks live in shot_capture(), which needs a session and which TIU_TESTING
+   compiles out.  This reader is only ever called after those checks pass, so a
+   test for the tags needs the check inside shot_parse_header(). */
+static void test_header_truncation(void) {
+    uint8_t hdr[32];
+    shot_frame f;
+    size_t cut, bad;
+
+    mk_header_32(hdr, 4096, 320, 240, 16);
+    bad = 15;
+    for (cut = 0; cut < 15 && bad == 15; cut++) {
+        if (shot_parse_header(hdr, cut, &f) != TIU_E_FORMAT) bad = cut;
+    }
+    CHECK(bad == 15, "every cut of a fifteen byte header is refused");
+    if (bad != 15) printf("  first accepted cut: %zu bytes\n", bad);
+
+    mk_header_16(hdr, 4000, 320, 240, 16);
+    bad = 13;
+    for (cut = 0; cut < 13 && bad == 13; cut++) {
+        if (shot_parse_header(hdr, cut, &f) != TIU_E_FORMAT) bad = cut;
+    }
+    CHECK(bad == 13, "every cut of a thirteen byte header is refused");
+    if (bad != 13) printf("  first accepted cut: %zu bytes\n", bad);
+}
+
+/* The reply carries back the capture code the request used. Anything else is a
+   refusal or an answer to another service, never geometry. */
+static void test_header_tag(void) {
+    static const uint8_t bad_tags[] = { 0x00, 0x02, 0xFF };
+    uint8_t hdr[32];
+    shot_frame f;
+    size_t i;
+
+    for (i = 0; i < sizeof bad_tags; i++) {
+        mk_header_16(hdr, 4000, 320, 240, 16);
+        hdr[0] = bad_tags[i];
+        CHECK(shot_parse_header(hdr, 16, &f) == TIU_E_FORMAT,
+              "a reply without the 0x01 capture code is refused");
+    }
+    mk_header_16(hdr, 4000, 320, 240, 16);
+    CHECK(shot_parse_header(hdr, 16, &f) == TIU_OK, "the 0x01 capture code parses");
+    CHECK(f.width == 320 && f.height == 240, "the capture code still parses");
 }
 
 /* Three by two pixels: red, green, blue on the first line, white, a dim green
@@ -343,8 +418,11 @@ int main(void) {
     test_repeat_run();
     test_overflow();
     test_truncated();
+    test_trailing_bytes();
     test_full_image();
     test_header();
+    test_header_truncation();
+    test_header_tag();
     test_png();
 
     if (g_fails) {

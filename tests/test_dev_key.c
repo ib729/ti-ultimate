@@ -196,6 +196,77 @@ static void test_start_nack(void) {
     CHECK(tiu_mock_closes() == 1);
 }
 
+/* There is no CX II (0xE022) gate to pin down: cmd_key.c states that it makes
+   no model or wire decision, and the session opens whatever product the
+   transport names, so a CX II reaches the same code a CX does.  What the
+   command does refuse is a calculator that is not at the normal OS, and it
+   refuses before a keypad service is selected, for every level but 2. */
+static void test_other_run_levels(void) {
+    static const uint8_t levels[] = { 0, 3, 0xFF };
+    char *argv[] = { (char *)"home" };
+    size_t i;
+
+    for (i = 0; i < sizeof levels; i++) {
+        int rc;
+
+        tiu_mock_reset();
+        CHECK(tiu_transport_select("mock") == TIU_OK);
+        q_open_14();
+        q_info_answers(levels[i], 0x7F, 1, 0x0E);
+        rc = tiu_cmd_dev_key(1, argv);
+        CHECK(rc == TIU_E_DEVICE);
+        /* The refusal names the level, so a user can tell why nothing moved. */
+        CHECK(strstr(tiu_error_str(), "run level") != NULL);
+        CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 0);
+        CHECK(tiu_mock_closes() == 1);
+    }
+}
+
+/* Arguments the command has to refuse before a wire exists.  A lone "-" is a
+   key name, not an option, and a bad name anywhere in the batch fails the whole
+   batch: half a sequence sent is worse than none. */
+static void test_bad_key_args(void) {
+    char *empty[] = { (char *)"" };
+    char *lone_dash[] = { (char *)"-" };
+    char *only_dashdash[] = { (char *)"--" };
+    char *mixed[] = { (char *)"home", (char *)"" };
+    char *unknown[] = { (char *)"home", (char *)"a", (char *)"menu" };
+    bool saved = tiu_g.dry_run;
+
+    tiu_mock_reset();
+    CHECK(tiu_transport_select("mock") == TIU_OK);
+
+    CHECK(tiu_cmd_dev_key(1, empty) == TIU_E_USAGE);
+    CHECK(tiu_cmd_dev_key(1, lone_dash) == TIU_E_USAGE);
+    CHECK(tiu_cmd_dev_key(1, only_dashdash) == TIU_E_USAGE);
+    CHECK(tiu_cmd_dev_key(2, mixed) == TIU_E_USAGE);
+    CHECK(tiu_cmd_dev_key(3, unknown) == TIU_E_USAGE);
+
+    /* A dry run does not excuse a bad key: the arguments are parsed first. */
+    tiu_g.dry_run = true;
+    CHECK(tiu_cmd_dev_key(1, lone_dash) == TIU_E_USAGE);
+    tiu_g.dry_run = saved;
+
+    CHECK(tiu_mock_sent()->len == 0);
+    CHECK(tiu_mock_closes() == 0);
+}
+
+/* After a literal -- every argument is a key name, so a real one gets through
+   the option loop instead of being read as a flag. */
+static void test_dashdash_key(void) {
+    char *argv[] = { (char *)"--", (char *)"home" };
+    int rc;
+
+    tiu_mock_reset();
+    CHECK(tiu_transport_select("mock") == TIU_OK);
+    q_key_exchange(1);
+    rc = discard_stdout(tiu_cmd_dev_key, 2, argv);
+    CHECK(rc == TIU_OK);
+    if (rc != TIU_OK) printf("  last error: %s\n", tiu_error_str());
+    CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 2);
+    CHECK(tiu_mock_closes() == 1);
+}
+
 /* Usage errors fail before a transport exists: nothing is sent, nothing is
    opened. */
 static void test_usage(void) {
@@ -242,8 +313,11 @@ int main(void) {
     test_happy_one_key();
     test_happy_batch();
     test_refuses_recovery();
+    test_other_run_levels();
     test_start_nack();
     test_usage();
+    test_bad_key_args();
+    test_dashdash_key();
     test_dry_run();
     if (wire_fails) printf("test_dev_key: %d of %d checks failed\n", wire_fails, wire_checks);
     else printf("test_dev_key: %d checks, 0 failures\n", wire_checks);

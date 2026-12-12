@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 /* Defined in src/tns/cmd_show.c; the tns group owns no header in this task. */
@@ -267,6 +268,85 @@ static void test_depth_cap(void) {
     free(got);
 }
 
+/* ------------------------------------------------------- truncation sweep */
+
+/* A well formed document, deep enough that several prefixes of it end inside a
+   tag rather than between two. */
+static const char VALID_XML[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><doc>"
+    "<properties><product>28</product></properties>"
+    "<problems><problem><sym/></problem></problems>"
+    "</doc>";
+
+#define VALID_TREE \
+    "doc\n  properties\n    product\n  problems\n    problem\n      sym\n"
+
+/* A copy of `data` whose last byte sits right against a PROT_NONE page, so a
+   printer that reads past `len` faults here instead of quietly returning
+   whatever follows the buffer.  No test framework can see a read past the end;
+   this is what makes the sweep below an assertion.  Returns the mapping to
+   munmap, or NULL where the platform will not give one. */
+static uint8_t *guarded_copy(const void *data, size_t len, const uint8_t **text,
+                            size_t *map_len) {
+    long page_size = sysconf(_SC_PAGESIZE);
+    size_t page, pages, span;
+    uint8_t *at;
+    void *map;
+    int fd;
+
+    if (page_size <= 0) return NULL;
+    page = (size_t)page_size;
+    pages = (len + page - 1) / page + 1;
+    span = pages * page;
+    /* /dev/zero rather than MAP_ANONYMOUS: that flag needs _DEFAULT_SOURCE,
+       and the whole tree is built with strict _POSIX_C_SOURCE. */
+    fd = open("/dev/zero", O_RDWR);
+    if (fd < 0) return NULL;
+    map = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) return NULL;
+    if (mprotect((uint8_t *)map + span - page, page, PROT_NONE) != 0) {
+        munmap(map, span);
+        return NULL;
+    }
+    at = (uint8_t *)map + span - page - len;
+    if (len != 0) memcpy(at, data, len);
+    *text = at;
+    *map_len = span;
+    return map;
+}
+
+/* Every prefix of a good document, not a chosen few: the printer must stop
+   cleanly at the cut.  What "cleanly" means for a function that only prints is
+   exact: what came out is a prefix of what the whole document prints, so no cut
+   can invent an element or print half a line. */
+static void test_xml_truncation(void) {
+    const uint8_t *text = NULL;
+    size_t map_len = 0, full = sizeof VALID_XML - 1, cut;
+    uint8_t *map;
+    char *want, *got;
+
+    map = guarded_copy(VALID_XML, full, &text, &map_len);
+    if (map == NULL) {
+        printf("skip  no guarded mapping here, the truncation sweep needs one\n");
+        return;
+    }
+    want = scan_text(text, full);
+    EXPECT(want, VALID_TREE);
+    for (cut = 0; want != NULL && cut < full; cut++) {
+        got = scan_text(text, cut);
+        if (got == NULL || strncmp(got, want, strlen(got)) != 0) {
+            printf("  cut at %zu printed %s\n", cut, got ? got : "nothing");
+            free(got);
+            break;
+        }
+        free(got);
+    }
+    CHECK(cut == full);
+    free(want);
+    munmap(map, map_len);
+}
+
 static void test_command_errors(void) {
     char *none[] = { (char *)"/tmp/ti-doc-show-absent.tns" };
     static const char prose[] = "just some text, no container here\n";
@@ -347,6 +427,7 @@ int main(void) {
     test_scanner_damage();
     test_name_cap();
     test_depth_cap();
+    test_xml_truncation();
     test_command_errors();
     test_container_skip();
 

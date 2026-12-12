@@ -149,6 +149,14 @@ TIU_SHOT_FN int shot_parse_header(const uint8_t *p, size_t n, shot_frame *f) {
         tiu_error_set(TIU_E_USAGE, "screen header: nothing to read");
         return TIU_E_USAGE;
     }
+    /* Both readings start with the capture code the request carried. Anything
+       else is a refusal or an answer to some other service, and reading it as
+       geometry would invent a screen. */
+    if (n == 0 || p[0] != 0x01) {
+        tiu_error_set(TIU_E_FORMAT, "screen header: 0x%02X is not the 0x01 capture code",
+                      n != 0 ? p[0] : 0);
+        return TIU_E_FORMAT;
+    }
     memset(f, 0, sizeof *f);
     first[0] = '\0';
     second[0] = '\0';
@@ -370,13 +378,10 @@ static int shot_capture(tiu_session *s, shot_frame *f, tiu_buf *enc) {
         rc = call_fail(rc, "cannot read the screen");
         goto out;
     }
-    /* The device answers a capture request with the 0x01 code the request
-       carried; anything else is a refusal or an answer to something else, and
-       reading it as geometry would invent a screen. */
-    if (rep.len < 1 || rep.data[0] != 0x01) {
-        tiu_error_set(TIU_E_FORMAT,
-                      "screen: the reply starts with 0x%02X, not the 0x01 capture code",
-                      rep.len ? rep.data[0] : 0);
+    /* An empty reply is a refusal with nothing in it; the capture code itself
+       is checked by shot_parse_header, which owns header interpretation. */
+    if (rep.len < 1) {
+        tiu_error_set(TIU_E_FORMAT, "screen: empty reply to a capture request");
         rc = TIU_E_FORMAT;
         goto out;
     }

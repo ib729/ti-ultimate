@@ -317,11 +317,6 @@ static void test_length_errors(void) {
 
     CHECK(tiu_nn_decode(NULL, 12, &back, &pay, &plen, &used) == TIU_E_FORMAT,
           "decoding nothing is rejected");
-    CHECK(tiu_nn_decode(g_msg, 0, &back, &pay, &plen, &used) == TIU_E_FORMAT,
-          "an empty buffer is rejected");
-    CHECK(tiu_nn_decode(g_msg, TIU_NN_HDR - 1, &back, &pay, &plen, &used) == TIU_E_FORMAT,
-          "11 bytes is shorter than the header");
-    CHECK(plen == 0 && used == 0, "a short buffer reports nothing");
 
     /* length below the header: 11 in a 12-byte buffer. */
     g_msg[6] = 0x00;
@@ -340,8 +335,6 @@ static void test_length_errors(void) {
     g_msg[7] = 0x3C;
     CHECK(tiu_nn_decode(g_msg, total, &back, &pay, &plen, &used) == TIU_E_FORMAT,
           "a length past the end of the buffer is rejected");
-    CHECK(tiu_nn_decode(g_msg, total - 1, &back, &pay, &plen, &used) == TIU_E_FORMAT,
-          "one byte short of the declared length is rejected");
 
     /* A sealed 4109-byte message: the sum is right, the payload is over the cap
        (4097 > 4096), so the cap alone must reject it.  csum 0x87EB for the LCG
@@ -369,6 +362,56 @@ static void test_length_errors(void) {
         CHECK(tiu_nn_decode(g_msg, big, &back, &pay, &plen, &used) == TIU_E_FORMAT,
               "a 4097-byte payload is rejected even with a correct csum");
     }
+}
+
+/* Every byte offset a message can be cut at, not a chosen few: below the header
+   the header itself is incomplete, above it the length field asks for bytes the
+   buffer does not hold.  Both are a clean refusal, and a refusal reports
+   nothing, so a caller cannot mistake a half message for a whole one. */
+static void test_truncation(void) {
+    tiu_nn_hdr h, back;
+    const uint8_t *pay = NULL;
+    size_t plen = 99, used = 99, total, cut;
+    int rc = TIU_OK;
+
+    /* A bare header: 0..11 cut the header itself. */
+    fill_hdr(&h, TIU_NN_SVC_STREAM, 0x0005);
+    total = tiu_nn_encode(&h, NULL, 0, g_msg, sizeof g_msg);
+    CHECK(total == 12, "the bare message to truncate is 12 bytes");
+    for (cut = 0; cut < total; cut++) {
+        rc = tiu_nn_decode(g_msg, cut, &back, &pay, &plen, &used);
+        if (rc != TIU_E_FORMAT || plen != 0 || used != 0 || pay != NULL) break;
+    }
+    CHECK_MSG(cut == total, "bare header: every cut refused, first bad one at %zu (rc %d)",
+              cut, rc);
+
+    /* And a message with a payload: 0..311, of which 0..11 cut the header and
+       12..311 leave the declared 312 bytes unreachable. */
+    fill_hdr(&h, TIU_NN_SVC_STREAM, 0x0006);
+    fill_pattern(g_payload, 300);
+    total = tiu_nn_encode(&h, g_payload, 300, g_msg, sizeof g_msg);
+    CHECK(total == 312, "the message to truncate is 312 bytes");
+    CHECK(tiu_nn_decode(g_msg, total, &back, &pay, &plen, &used) == TIU_OK,
+          "the untruncated message still decodes");
+    for (cut = 0; cut < total; cut++) {
+        rc = tiu_nn_decode(g_msg, cut, &back, &pay, &plen, &used);
+        if (rc != TIU_E_FORMAT || plen != 0 || used != 0 || pay != NULL) break;
+    }
+    CHECK_MSG(cut == total, "payload: every cut refused, first bad one at %zu (rc %d)",
+              cut, rc);
+
+    /* The largest message a link can carry is cut at its two ends too: the cap
+       is where an off-by-one would hide. */
+    fill_hdr(&h, TIU_NN_SVC_STREAM, 0x0007);
+    fill_pattern(g_payload, TIU_NN_MAX_PAYLOAD);
+    total = tiu_nn_encode(&h, g_payload, TIU_NN_MAX_PAYLOAD, g_msg, sizeof g_msg);
+    CHECK(total == (size_t)TIU_NN_HDR + TIU_NN_MAX_PAYLOAD, "the largest message is 4108 bytes");
+    for (cut = 0; cut < total; cut++) {
+        rc = tiu_nn_decode(g_msg, cut, &back, &pay, &plen, &used);
+        if (rc != TIU_E_FORMAT || plen != 0 || used != 0 || pay != NULL) break;
+    }
+    CHECK_MSG(cut == total, "largest message: every cut refused, first bad one at %zu (rc %d)",
+              cut, rc);
 }
 
 static void test_trailing_bytes(void) {
@@ -438,6 +481,7 @@ int main(void) {
     test_roundtrip(TIU_NN_MAX_PAYLOAD, 0x39BA);
     test_corruption();
     test_length_errors();
+    test_truncation();
     test_trailing_bytes();
     test_encode_refusals();
 
