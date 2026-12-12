@@ -179,9 +179,19 @@ static void capture_take(tiu_buf *out) {
    mkstemp only puts its XXXXXX at the very end. */
 static void temp_as(char *out, size_t cap, const char *tag, const char *ext) {
     char base[64];
+    size_t nb, ne;
 
     make_temp(base, sizeof base, tag);
-    snprintf(out, cap, "%s%s", base, ext);
+    nb = strlen(base);
+    ne = strlen(ext);
+    /* Joined by hand: snprintf into a fixed cap is a truncation the compiler
+       cannot rule out, and this build treats that as an error. */
+    if (ne + 1 > cap || nb > cap - ne - 1) {
+        out[0] = '\0';
+    } else {
+        memcpy(out, base, nb);
+        memcpy(out + nb, ext, ne + 1);
+    }
     unlink(base);
 }
 
