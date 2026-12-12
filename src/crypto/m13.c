@@ -145,6 +145,7 @@ int tiu_m13_decode(const void *entry, size_t size, tiu_buf *plain) {
     tiu_m13_header h;
     uint8_t *body;
     size_t blen;
+    size_t start;
     int rc;
 
     if (!entry || !plain) {
@@ -162,15 +163,18 @@ int tiu_m13_decode(const void *entry, size_t size, tiu_buf *plain) {
     if (!body) return TIU_E_IO;
     memcpy(body, (const uint8_t *)entry + TIU_M13_HDR, blen);
     tiu_m13_xor(body, blen, &h);
+    /* The buffer belongs to the caller and may already hold data: inflate
+       appends, so only the bytes this call added may be judged or dropped. */
+    start = plain->len;
     rc = tiu_inflate(body, blen, TIU_M13_MAX_PLAIN, plain);
     tiu_free(body);
     if (rc != TIU_OK) {
-        tiu_buf_free(plain);
+        plain->len = start;
         return rc;
     }
-    if (plain->len < 4 || memcmp(plain->data, "TIXC", 4) != 0) {
+    if (plain->len - start < 4 || memcmp(plain->data + start, "TIXC", 4) != 0) {
         tiu_error_set(TIU_E_FORMAT, "method 13: body is not a TIXC stream");
-        tiu_buf_free(plain);
+        plain->len = start;
         return TIU_E_FORMAT;
     }
     return TIU_OK;

@@ -11,6 +11,7 @@
 #include "common/err.h"
 #include "common/path.h"
 #include "common/str.h"
+#include "tns/container.h"
 #include "tns/zip.h"
 #include "tns/zipw.h"
 #include <stdio.h>
@@ -19,7 +20,6 @@
 /* A hostile container may declare any 32-bit compressed size. Refuse the
  * absurd ones instead of trying to allocate them. */
 #define TIU_REPACK_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
-#define TIU_TNS_VERSION_DEFAULT 0x0900u
 
 static void usage(void) {
     fprintf(stderr, "usage: ti tns repack FILE -o OUT\n");
@@ -124,6 +124,7 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
     tiu_zip_item *items = NULL;
     tiu_buf *bufs = NULL;
     uint16_t version;
+    tiu_kind kind;
     bool opened = false;
     int rc = TIU_OK;
     int i;
@@ -158,6 +159,15 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
     memset(&z, 0, sizeof z);
     rc = tiu_buf_read_file(in_path, &file);
     if (rc != TIU_OK) goto done;
+    /* A PRG\0 program .tns is not a ZIP: never hand it to the reader
+       (AGENTS.md section 10). */
+    kind = tiu_container_kind(file.data, file.len);
+    if (kind != TIU_KIND_DOCUMENT) {
+        tiu_error_set(TIU_E_FORMAT, "%s: %s, not a document container", in_path,
+                      tiu_kind_name(kind));
+        rc = TIU_E_FORMAT;
+        goto done;
+    }
     rc = tiu_zip_open(file.data, file.len, &z);
     if (rc != TIU_OK) goto done;
     opened = true;
@@ -174,9 +184,8 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
     if (rc != TIU_OK) goto done;
 
     /* Only --version may change the version field, and repack has no such
-     * option: the input value survives, or the document default fills in for a
-     * file whose four ASCII digits were not hex. */
-    version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
+     * option: the input value survives as read, 0000 included. */
+    version = z.version;
     rc = write_container(out_path, items, z.count, version, &file);
     if (rc != TIU_OK) goto done;
 

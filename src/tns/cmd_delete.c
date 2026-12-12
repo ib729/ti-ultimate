@@ -9,6 +9,7 @@
 #include "common/buf.h"
 #include "common/err.h"
 #include "common/path.h"
+#include "tns/container.h"
 #include "tns/zip.h"
 #include <string.h>
 #include <unistd.h>
@@ -17,7 +18,6 @@
 #include <string.h>
 
 #define TIU_DELETE_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
-#define TIU_TNS_VERSION_DEFAULT 0x0900u
 
 static void usage(void) {
     fprintf(stderr, "usage: ti tns delete FILE ENTRY...\n");
@@ -80,6 +80,7 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
     size_t ndrop = 0;
     size_t kept = 0;
     uint16_t version;
+    tiu_kind kind;
     bool opened = false;
     int force = 0;
     int rc = TIU_OK;
@@ -102,6 +103,14 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
         }
     }
     in_path = argv[0];
+
+    /* The file is rewritten in place, so there is nothing sane to do with stdin
+       as the source: refuse before reading or prompting. */
+    if (!strcmp(in_path, "-")) {
+        tiu_error_set(TIU_E_USAGE, "cannot delete from stdin: name the .tns file to rewrite");
+        usage();
+        return TIU_E_USAGE;
+    }
 
     /* Deleting is destructive and rewrites the file in place, so it needs -f or
        a real confirmation. stdin redirected is not a confirmation. */
@@ -127,6 +136,15 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
     memset(&z, 0, sizeof z);
     rc = tiu_buf_read_file(in_path, &file);
     if (rc != TIU_OK) goto done;
+    /* A PRG\0 program .tns is not a ZIP: never hand it to the reader
+       (AGENTS.md section 10). */
+    kind = tiu_container_kind(file.data, file.len);
+    if (kind != TIU_KIND_DOCUMENT) {
+        tiu_error_set(TIU_E_FORMAT, "%s: %s, not a document container", in_path,
+                      tiu_kind_name(kind));
+        rc = TIU_E_FORMAT;
+        goto done;
+    }
     rc = tiu_zip_open(file.data, file.len, &z);
     if (rc != TIU_OK) goto done;
     opened = true;
@@ -179,7 +197,7 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
             k++;
         }
     }
-    version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
+    version = z.version;
     {
         tiu_buf out;
         tiu_buf_init(&out);

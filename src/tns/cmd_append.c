@@ -15,6 +15,7 @@
 #include "common/zio.h"
 #include "crypto/m13.h"
 #include "tixc/tixc.h"
+#include "tns/container.h"
 #include "tns/zip.h"
 #include "tns/zipw.h"
 #include "tns/decode.h"
@@ -24,7 +25,6 @@
 #include <time.h>
 
 #define TIU_APPEND_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
-#define TIU_TNS_VERSION_DEFAULT 0x0900u
 /* Counter seed stamped into a freshly encrypted document. Read back from a
  * real container (tns-tool-wasm/convert/plantilla.tns, method-13 header). */
 
@@ -182,6 +182,7 @@ int tiu_cmd_tns_append(int argc, char **argv) {
     tiu_buf *bufs = NULL;
     size_t total = 0;
     uint16_t version;
+    tiu_kind kind;
     bool opened = false;
     int rc = TIU_OK;
     int i;
@@ -197,10 +198,26 @@ int tiu_cmd_tns_append(int argc, char **argv) {
     }
     in_path = argv[0];
 
+    /* The container is rewritten in place, so stdin cannot be the source. */
+    if (!strcmp(in_path, "-")) {
+        tiu_error_set(TIU_E_USAGE, "cannot append to stdin: name the .tns file to rewrite");
+        usage();
+        return TIU_E_USAGE;
+    }
+
     tiu_buf_init(&file);
     memset(&z, 0, sizeof z);
     rc = tiu_buf_read_file(in_path, &file);
     if (rc != TIU_OK) goto done;
+    /* A PRG\0 program .tns is not a ZIP: never hand it to the reader
+       (AGENTS.md section 10). */
+    kind = tiu_container_kind(file.data, file.len);
+    if (kind != TIU_KIND_DOCUMENT) {
+        tiu_error_set(TIU_E_FORMAT, "%s: %s, not a document container", in_path,
+                      tiu_kind_name(kind));
+        rc = TIU_E_FORMAT;
+        goto done;
+    }
     rc = tiu_zip_open(file.data, file.len, &z);
     if (rc != TIU_OK) goto done;
     opened = true;
@@ -249,7 +266,7 @@ int tiu_cmd_tns_append(int argc, char **argv) {
         rc = build_entry(argv[i], name, &items[slot], &bufs[slot]);
         if (rc != TIU_OK) goto done;
     }
-    version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
+    version = z.version;
     {
         tiu_buf out;
         tiu_buf_init(&out);

@@ -18,6 +18,7 @@
 #include "common/str.h"
 #include "common/zio.h"
 #include "crypto/m13.h"
+#include "tns/container.h"
 #include "tns/decode.h"
 #include "tixc/tixc.h"
 #include "tns/zip.h"
@@ -27,7 +28,6 @@
 /* Ceiling for an entry whose directory record does not declare its size, so a
  * crafted stream cannot make us allocate without bound. */
 #define TIU_EXTRACT_MAX_PLAIN ((size_t)256 * 1024 * 1024)
-#define TIU_TNS_VERSION_DEFAULT 0x0900u
 #define TIU_PATHMAX 4096
 #define TIU_RELMAX 512
 
@@ -240,6 +240,7 @@ int tiu_cmd_tns_extract(int argc, char **argv) {
     bool json_open = false;
     size_t written = 0, skipped = 0;
     uint16_t version;
+    tiu_kind kind;
     int rc = TIU_OK;
     int i;
 
@@ -276,6 +277,15 @@ int tiu_cmd_tns_extract(int argc, char **argv) {
     memset(&j, 0, sizeof j);
     rc = tiu_buf_read_file(in_path, &file);
     if (rc != TIU_OK) goto done;
+    /* A PRG\0 program .tns is not a ZIP: never hand it to the reader
+       (AGENTS.md section 10). */
+    kind = tiu_container_kind(file.data, file.len);
+    if (kind != TIU_KIND_DOCUMENT) {
+        tiu_error_set(TIU_E_FORMAT, "%s: %s, not a document container", in_path,
+                      tiu_kind_name(kind));
+        rc = TIU_E_FORMAT;
+        goto done;
+    }
     rc = tiu_zip_open(file.data, file.len, &z);
     if (rc != TIU_OK) goto done;
     opened = true;
@@ -291,7 +301,9 @@ int tiu_cmd_tns_extract(int argc, char **argv) {
     rc = join_checked(man_path, sizeof man_path, tns_dir, "manifest.json");
     if (rc != TIU_OK) goto done;
 
-    version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
+    /* Report the bytes the container carries, 0000 included: the manifest is
+       what a later rebuild reads back. */
+    version = z.version;
     snprintf(ver, sizeof ver, "%04X", (unsigned)version);
 
     tiu_json_init(&j);
