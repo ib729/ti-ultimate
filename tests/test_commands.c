@@ -90,7 +90,7 @@ int main(void) {
                        'r', 'e', 's', '/', 'n', 'o', 'p', 'e', '.', 't', 'n', 's', '\0' };
     char *bad_argv[] = { missing };
     char tmp[] = "/tmp/ti-cmd-repack-XXXXXX";
-    char *repack_argv[] = { (char *)FIXTURE, (char *)"-o", tmp };
+    char *repack_argv[] = { (char *)FIXTURE, (char *)"-o", tmp, (char *)"-f" };
     tiu_buf a, b;
     int fd, rc;
 
@@ -110,7 +110,7 @@ int main(void) {
     /* repack must reproduce the fixture byte for byte. */
     fd = mkstemp(tmp);
     if (fd >= 0) close(fd);
-    rc = tiu_cmd_tns_repack(3, repack_argv);
+    rc = tiu_cmd_tns_repack(4, repack_argv);
     ok(rc == TIU_OK, "tns repack succeeds");
     tiu_buf_init(&a);
     tiu_buf_init(&b);

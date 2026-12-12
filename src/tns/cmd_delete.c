@@ -90,17 +90,30 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
         usage();
         return TIU_E_USAGE;
     }
-    if (argv[0][0] == '-' && argv[0][1] != '\0') {
-        if (!strcmp(argv[0], "-f") || !strcmp(argv[0], "--force")) {
-            force = 1;
-            argv++;
-            argc--;
-            if (argc < 2) { usage(); return TIU_E_USAGE; }
-        } else {
-            tiu_error_set(TIU_E_USAGE, "unknown option %s", argv[0]);
-            usage();
-            return TIU_E_USAGE;
+    /* -f may sit anywhere before a literal --, like every other verb. */
+    {
+        int n = 0;
+        for (i = 0; i < argc; i++) {
+            if (!strcmp(argv[i], "--")) {
+                for (i++; i < argc; i++) argv[n++] = argv[i];
+                break;
+            }
+            if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--force")) {
+                force = 1;
+                continue;
+            }
+            if (n == 0 && argv[i][0] == '-' && argv[i][1] != '\0') {
+                tiu_error_set(TIU_E_USAGE, "unknown option %s", argv[i]);
+                usage();
+                return TIU_E_USAGE;
+            }
+            argv[n++] = argv[i];
         }
+        argc = n;
+    }
+    if (argc < 2) {
+        usage();
+        return TIU_E_USAGE;
     }
     in_path = argv[0];
 
@@ -113,8 +126,9 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
     }
 
     /* Deleting is destructive and rewrites the file in place, so it needs -f or
-       a real confirmation. stdin redirected is not a confirmation. */
-    if (!force) {
+       a real confirmation. stdin redirected is not a confirmation, and a dry
+       run destroys nothing, so it must not prompt either. */
+    if (!force && !tiu_g.dry_run) {
         if (!isatty(STDIN_FILENO)) {
             tiu_error_set(TIU_E_USAGE, "refusing to delete from %s without -f "
                                        "(stdin is not a tty)", in_path);
@@ -203,10 +217,14 @@ int tiu_cmd_tns_delete(int argc, char **argv) {
         tiu_buf_init(&out);
         rc = tiu_zip_write(items, kept, version, &out);
         if (rc == TIU_OK) rc = tiu_check_write(in_path);
-        if (rc == TIU_OK) rc = tiu_write_atomic(in_path, out.data, out.len);
+        if (rc == TIU_OK && !tiu_g.dry_run) {
+            rc = tiu_write_atomic(in_path, out.data, out.len);
+        }
         tiu_buf_free(&out);
     }
-    if (rc == TIU_OK) tiu_progress("deleted %zu entries, %zu left in %s", ndrop, kept, in_path);
+    if (rc == TIU_OK && !tiu_g.dry_run) {
+        tiu_progress("deleted %zu entries, %zu left in %s", ndrop, kept, in_path);
+    }
 
 done:
     if (items != NULL && bufs != NULL) {

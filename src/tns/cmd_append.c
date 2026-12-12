@@ -23,13 +23,20 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define TIU_APPEND_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
 /* Counter seed stamped into a freshly encrypted document. Read back from a
  * real container (tns-tool-wasm/convert/plantilla.tns, method-13 header). */
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns append FILE ENTRY...\n");
+    fprintf(stderr, "usage: ti tns append FILE ENTRY... [-f]\n");
+}
+
+static bool read_yes(void) {
+    char answer[8];
+    if (!fgets(answer, sizeof answer, stdin)) return false;
+    return answer[0] == 'y' || answer[0] == 'Y';
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {
@@ -184,6 +191,7 @@ int tiu_cmd_tns_append(int argc, char **argv) {
     uint16_t version;
     tiu_kind kind;
     bool opened = false;
+    bool force = false;
     int rc = TIU_OK;
     int i;
 
@@ -191,8 +199,28 @@ int tiu_cmd_tns_append(int argc, char **argv) {
         usage();
         return TIU_E_USAGE;
     }
-    if (argv[0][0] == '-' && argv[0][1] != '\0') {
-        tiu_error_set(TIU_E_USAGE, "unknown option %s", argv[0]);
+    /* -f may sit anywhere before a literal --, like every other verb. */
+    {
+        int n = 0;
+        for (i = 0; i < argc; i++) {
+            if (!strcmp(argv[i], "--")) {
+                for (i++; i < argc; i++) argv[n++] = argv[i];
+                break;
+            }
+            if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--force")) {
+                force = true;
+                continue;
+            }
+            if (n == 0 && argv[i][0] == '-' && argv[i][1] != '\0') {
+                tiu_error_set(TIU_E_USAGE, "unknown option %s", argv[i]);
+                usage();
+                return TIU_E_USAGE;
+            }
+            argv[n++] = argv[i];
+        }
+        argc = n;
+    }
+    if (argc < 2) {
         usage();
         return TIU_E_USAGE;
     }
@@ -203,6 +231,20 @@ int tiu_cmd_tns_append(int argc, char **argv) {
         tiu_error_set(TIU_E_USAGE, "cannot append to stdin: name the .tns file to rewrite");
         usage();
         return TIU_E_USAGE;
+    }
+    /* Appending destroys the current bytes of the container: -f or an answer. */
+    if (!force && !tiu_g.dry_run) {
+        if (!isatty(STDIN_FILENO)) {
+            tiu_error_set(TIU_E_USAGE, "refusing to rewrite %s without -f "
+                                       "(stdin is not a tty)", in_path);
+            return TIU_E_USAGE;
+        }
+        fprintf(stderr, "ti: rewrite %s in place, adding %d entries [y/N] ", in_path,
+                argc - 1);
+        if (!read_yes()) {
+            tiu_error_set(TIU_E_USAGE, "aborted");
+            return TIU_E_USAGE;
+        }
     }
 
     tiu_buf_init(&file);
@@ -272,10 +314,14 @@ int tiu_cmd_tns_append(int argc, char **argv) {
         tiu_buf_init(&out);
         rc = tiu_zip_write(items, total, version, &out);
         if (rc == TIU_OK) rc = tiu_check_write(in_path);
-        if (rc == TIU_OK) rc = tiu_write_atomic(in_path, out.data, out.len);
+        if (rc == TIU_OK && !tiu_g.dry_run) {
+            rc = tiu_write_atomic(in_path, out.data, out.len);
+        }
         tiu_buf_free(&out);
     }
-    if (rc == TIU_OK) tiu_progress("appended %d entries to %s", argc - 1, in_path);
+    if (rc == TIU_OK && !tiu_g.dry_run) {
+        tiu_progress("appended %d entries to %s", argc - 1, in_path);
+    }
 
 done:
     if (bufs != NULL) {

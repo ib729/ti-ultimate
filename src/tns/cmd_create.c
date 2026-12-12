@@ -28,6 +28,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define TIU_CREATE_MAX_NAME 256
 #define TIU_PATHMAX 4096
@@ -50,7 +51,13 @@ typedef struct {
 } src_entry;
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns create DIR -o OUT [--version HEX]\n");
+    fprintf(stderr, "usage: ti tns create DIR -o OUT [--version HEX] [-f]\n");
+}
+
+static bool read_yes(void) {
+    char answer[8];
+    if (!fgets(answer, sizeof answer, stdin)) return false;
+    return answer[0] == 'y' || answer[0] == 'Y';
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {
@@ -807,7 +814,9 @@ next:
         tiu_buf_init(&out);
         rc = tiu_zip_write(items, n, version, &out);
         if (rc == TIU_OK) rc = tiu_check_write(out_path);
-        if (rc == TIU_OK) rc = tiu_write_atomic(out_path, out.data, out.len);
+        if (rc == TIU_OK && !tiu_g.dry_run) {
+            rc = tiu_write_atomic(out_path, out.data, out.len);
+        }
         tiu_buf_free(&out);
     }
     for (i = 0; i < n; i++) tiu_buf_free(&bufs[i]);
@@ -826,6 +835,7 @@ int tiu_cmd_tns_create(int argc, char **argv) {
     uint16_t version = (uint16_t)TIU_TNS_VERSION_DEFAULT;
     uint16_t mver = 0;
     bool have_mver = false;
+    bool force = false;
     char tns_dir[TIU_PATHMAX];
     char man_path[TIU_PATHMAX];
     struct stat st;
@@ -851,6 +861,8 @@ int tiu_cmd_tns_create(int argc, char **argv) {
             version_arg = a + 10;
         } else if (!strncmp(a, "--doc-version=", 14)) {
             version_arg = a + 14;
+        } else if (!strcmp(a, "-f") || !strcmp(a, "--force")) {
+            force = true;
         } else if (a[0] == '-' && a[1] != '\0') {
             tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
             usage();
@@ -866,6 +878,18 @@ int tiu_cmd_tns_create(int argc, char **argv) {
     if (dir == NULL || out_path == NULL) {
         usage();
         return TIU_E_USAGE;
+    }
+    /* Replacing an existing container destroys it: -f or an answer first. */
+    if (!force && !tiu_g.dry_run && strcmp(out_path, "-") != 0 && stat(out_path, &st) == 0) {
+        if (!isatty(STDIN_FILENO)) {
+            tiu_error_set(TIU_E_USAGE, "%s exists: pass -f to replace it", out_path);
+            return TIU_E_USAGE;
+        }
+        fprintf(stderr, "ti: replace %s [y/N] ", out_path);
+        if (!read_yes()) {
+            tiu_error_set(TIU_E_USAGE, "aborted");
+            return TIU_E_USAGE;
+        }
     }
     rc = join_checked(tns_dir, sizeof tns_dir, dir, ".tns");
     if (rc != TIU_OK) return rc;
@@ -901,7 +925,9 @@ int tiu_cmd_tns_create(int argc, char **argv) {
         }
     }
     rc = build_container(dir, list, n, version, out_path);
-    if (rc == TIU_OK) tiu_progress("wrote %zu entries to %s (version %04X)", n, out_path, (unsigned)version);
+    if (rc == TIU_OK && !tiu_g.dry_run) {
+        tiu_progress("wrote %zu entries to %s (version %04X)", n, out_path, (unsigned)version);
+    }
 
 done:
     tiu_free(list);

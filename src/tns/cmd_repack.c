@@ -16,13 +16,21 @@
 #include "tns/zipw.h"
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* A hostile container may declare any 32-bit compressed size. Refuse the
  * absurd ones instead of trying to allocate them. */
 #define TIU_REPACK_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns repack FILE -o OUT\n");
+    fprintf(stderr, "usage: ti tns repack FILE -o OUT [-f]\n");
+}
+
+static bool read_yes(void) {
+    char answer[8];
+    if (!fgets(answer, sizeof answer, stdin)) return false;
+    return answer[0] == 'y' || answer[0] == 'Y';
 }
 
 static void copy_name(char *dst, size_t cap, const char *src) {
@@ -110,7 +118,9 @@ static int write_container(const char *path, const tiu_zip_item *items, size_t n
             return TIU_E_FORMAT;
         }
         if (rc == TIU_OK) rc = tiu_check_write(path);
-        if (rc == TIU_OK) rc = tiu_write_atomic(path, out.data, out.len);
+        if (rc == TIU_OK && !tiu_g.dry_run) {
+            rc = tiu_write_atomic(path, out.data, out.len);
+        }
     }
     tiu_buf_free(&out);
     return rc;
@@ -126,6 +136,8 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
     uint16_t version;
     tiu_kind kind;
     bool opened = false;
+    bool force = false;
+    struct stat st;
     int rc = TIU_OK;
     int i;
 
@@ -138,6 +150,8 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
                 return TIU_E_USAGE;
             }
             out_path = argv[i];
+        } else if (!strcmp(a, "-f") || !strcmp(a, "--force")) {
+            force = true;
         } else if (a[0] == '-' && a[1] != '\0') {
             tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
             usage();
@@ -153,6 +167,19 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
     if (in_path == NULL || out_path == NULL) {
         usage();
         return TIU_E_USAGE;
+    }
+    /* A repack that lands on an existing file replaces it, in place included:
+       ask before that happens. */
+    if (!force && !tiu_g.dry_run && strcmp(out_path, "-") != 0 && stat(out_path, &st) == 0) {
+        if (!isatty(STDIN_FILENO)) {
+            tiu_error_set(TIU_E_USAGE, "%s exists: pass -f to replace it", out_path);
+            return TIU_E_USAGE;
+        }
+        fprintf(stderr, "ti: replace %s [y/N] ", out_path);
+        if (!read_yes()) {
+            tiu_error_set(TIU_E_USAGE, "aborted");
+            return TIU_E_USAGE;
+        }
     }
 
     tiu_buf_init(&file);
@@ -189,7 +216,7 @@ int tiu_cmd_tns_repack(int argc, char **argv) {
     rc = write_container(out_path, items, z.count, version, &file);
     if (rc != TIU_OK) goto done;
 
-    tiu_progress("repacked %zu entries into %s", z.count, out_path);
+    if (!tiu_g.dry_run) tiu_progress("repacked %zu entries into %s", z.count, out_path);
 
 done:
     free_items(items, bufs, opened ? z.count : 0);
