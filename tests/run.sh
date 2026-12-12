@@ -5,7 +5,12 @@
 fail=0
 ran=0
 for t in "$@"; do
-    [ -x "$t" ] || continue
+    if [ ! -x "$t" ]; then
+        # A test that was not built is not a test that passed.
+        printf 'FAIL %s (missing or not executable)\n' "$(basename "$t")"
+        fail=$((fail + 1))
+        continue
+    fi
     ran=$((ran + 1))
     name=$(basename "$t")
     if out=$("$t" 2>&1); then
