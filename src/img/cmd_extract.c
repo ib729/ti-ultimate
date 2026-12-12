@@ -273,7 +273,8 @@ int tiu_cmd_img_extract(int argc, char **argv) {
                         "(-n, nothing done)\n", file);
             }
         }
-        rc = TIU_E_USAGE;
+        /* -n is a successful run that changed nothing: exit 0, but keep a
+           write error raised by the report itself. */
         goto out;
     }
 

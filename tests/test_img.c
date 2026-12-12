@@ -1211,11 +1211,11 @@ static void test_extract_cmd(void) {
     /* Dry run: report, create nothing, on stdout as JSON or on stderr. */
     run_dry_next = 1;
     rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_dry);
-    ok_rc(rc == TIU_E_USAGE, "dry run reports and stops", rc, TIU_E_USAGE);
+    ok_rc(rc == TIU_OK, "dry run reports and stops", rc, TIU_OK);
     ok(stat(dir_dry, &st) != 0, "dry run creates no directory");
     run_dry_next = 1;
     rc = run(&text, tiu_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_dry, "--json");
-    ok_rc(rc == TIU_E_USAGE, "dry run with --json still reports", rc, TIU_E_USAGE);
+    ok_rc(rc == TIU_OK, "dry run with --json still reports", rc, TIU_OK);
     ok(text && strstr(text, "\"dry_run\": true") && strstr(text, "pic.png"),
        "dry-run json lists the planned outputs");
     free(text);
