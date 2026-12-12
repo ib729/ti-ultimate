@@ -570,7 +570,7 @@ static void test_write_policy(int line) {
     tiu_g.dry_run = true;
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)fresh_path;
     rc = run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err);
-    CHECK(rc == TIU_E_USAGE);
+    CHECK(rc == TIU_OK);
     free(out); free(err);
     CHECK(!file_exists(fresh_path));
     tiu_g.dry_run = saved_dry;

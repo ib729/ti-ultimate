@@ -446,7 +446,7 @@ static void test_contract(void) {
         char *a[] = { in, (char *)"-o", dry };
         unlink(dry);
         tiu_g.dry_run = true;
-        CHECK(tiu_cmd_tns_new(3, a) == TIU_E_USAGE);
+        CHECK(tiu_cmd_tns_new(3, a) == TIU_OK);
         tiu_g.dry_run = false;
         CHECK(access(dry, F_OK) != 0);
     }

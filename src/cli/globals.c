@@ -36,10 +36,11 @@ int tiu_usage_unknown(const tiu_cmd *c) {
 }
 
 int tiu_check_write(const char *path) {
+    /* A dry run is a successful run that changed nothing: say what would have
+       been touched, then let the caller skip the write itself. */
     if (tiu_g.dry_run) {
         if (path && *path) fprintf(stderr, "ti: would rewrite %s (-n, nothing done)\n", path);
         else fprintf(stderr, "ti: would write output (-n, nothing done)\n");
-        return TIU_E_USAGE;
     }
     return TIU_OK;
 }

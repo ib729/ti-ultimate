@@ -657,7 +657,7 @@ static void test_add_failures(void) {
     tiu_g.dry_run = true;
     rc = tiu_cmd_img_add(4, argv);
     tiu_g.dry_run = false;
-    ok_rc(rc == TIU_E_USAGE, "add under -n reports and does nothing", rc, TIU_E_USAGE);
+    ok_rc(rc == TIU_OK, "add under -n reports and does nothing", rc, TIU_OK);
     expect_untouched("dry run leaves the file untouched");
 }
 
