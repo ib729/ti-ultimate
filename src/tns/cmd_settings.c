@@ -13,10 +13,13 @@
  * Write form splices bytes; there is no DOM and no re-serialisation. A child
  * that exists is replaced in place -- attributes included -- by
  * <KEY>VALUE</KEY> at its own position; a missing one is inserted right before
- * the closing tag, which is where the last child ends. The write is refused
- * when the file carries no complete <settings> block, when it carries more
- * than one, when a key or value holds a byte no element name or text can
- * carry, and when a method-13 entry would not survive the document codec.
+ * the closing tag, which is where the last child ends. The value is escaped,
+ * so '&', '<', '>' and '"' travel as references and the value's own bytes
+ * survive the codec. The write is refused when the file carries no complete
+ * <settings> block, when it carries more than one, when a key or value holds a
+ * byte no element name or text can carry, when FILE is "-", and when the
+ * edited document would not survive the document codec. A write replaces the
+ * file on disk, so it needs -f or a yes on a tty.
  *
  * The rewrite goes through the container writer: other entries keep their
  * stored bytes, methods, CRCs and DOS timestamps, and the container version
@@ -43,6 +46,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Defined in cmd_info.c; the tns group owns no header in this task. */
 int tiu_tns_cmd_load(const char *path, tiu_buf *raw, tiu_kind *kind, tiu_zip *z, bool *zopen);
@@ -50,7 +54,6 @@ int tiu_tns_cmd_load(const char *path, tiu_buf *raw, tiu_kind *kind, tiu_zip *z,
 /* A hostile container may declare any 32-bit compressed size. Refuse the
  * absurd ones instead of trying to allocate them. */
 #define TIU_SETTINGS_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
-#define TIU_TNS_VERSION_DEFAULT 0x0900u
 /* Longest setting name printed. Longer names read as their first 64 bytes. */
 #define TIU_SETTINGS_NAME_CAP 64
 
@@ -322,13 +325,22 @@ static int splice(tiu_buf *xml, size_t cut_from, size_t cut_to, const tiu_buf *i
 
 /* The self-close of the block makes room for its first child: the tag keeps
  * its bytes minus the "/>", the child follows, and a real close tag ends the
- * block. */
+ * block. The '>' is walked back over whitespace to the '/' that closes the tag,
+ * so "<settings/>" and "<settings />" both open the same way. */
 static int splice_open_selfclosed(tiu_buf *xml, const settings_span *s, const tiu_buf *ins) {
     tiu_buf out;
+    size_t cut = s->body_at - 1;                    /* the '>' of the open tag */
     int rc;
 
+    while (cut > s->open_at && is_space(xml->data[cut - 1])) cut--;
+    if (cut == 0 || xml->data[cut - 1] != '/') {
+        tiu_error_set(TIU_E_FORMAT, "the <settings> open tag carries no self-close");
+        return TIU_E_FORMAT;
+    }
+    cut--;                                          /* the '/' itself */
+
     tiu_buf_init(&out);
-    rc = tiu_buf_append(&out, xml->data, s->body_at - 2);
+    rc = tiu_buf_append(&out, xml->data, cut);
     if (rc == TIU_OK) rc = tiu_buf_append(&out, ">", 1);
     if (rc == TIU_OK && ins->len != 0) rc = tiu_buf_append(&out, ins->data, ins->len);
     if (rc == TIU_OK) rc = tiu_buf_append(&out, "</settings>", 11);
@@ -339,6 +351,30 @@ static int splice_open_selfclosed(tiu_buf *xml, const settings_span *s, const ti
     }
     tiu_buf_free(xml);
     *xml = out;
+    return TIU_OK;
+}
+
+/* The value's bytes as element text: the four that would end the element or
+ * open a reference become references. Every other byte, tabs and newlines
+ * included, is written as it came. */
+static int append_text(tiu_buf *out, const char *s) {
+    size_t i;
+
+    for (i = 0; s[i] != '\0'; i++) {
+        const char *ref = NULL;
+        int rc;
+
+        switch (s[i]) {
+        case '&': ref = "&amp;"; break;
+        case '<': ref = "&lt;"; break;
+        case '>': ref = "&gt;"; break;
+        case '"': ref = "&quot;"; break;
+        default: break;
+        }
+        rc = ref != NULL ? tiu_buf_append(out, ref, strlen(ref))
+                         : tiu_buf_append(out, s + i, 1);
+        if (rc != TIU_OK) return rc;
+    }
     return TIU_OK;
 }
 
@@ -365,7 +401,9 @@ static int apply_sets(const char *file, tiu_buf *xml, const setting_set *sets, s
             return rc;
         }
         tiu_buf_init(&elem);
-        rc = tiu_buf_appendf(&elem, "<%s>%s</%s>", key, sets[k].value, key);
+        rc = tiu_buf_appendf(&elem, "<%s>", key);
+        if (rc == TIU_OK) rc = append_text(&elem, sets[k].value);
+        if (rc == TIU_OK) rc = tiu_buf_appendf(&elem, "</%s>", key);
         if (rc != TIU_OK) {
             tiu_buf_free(&elem);
             return rc;
@@ -407,22 +445,22 @@ static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
     return stored * 1032 + 65536;
 }
 
-/* The patched text goes back into the envelope it came out of. When the
- * document codec takes the text it must hand it back byte for byte: a splice
- * that unbalanced the markup is refused instead of written. A flavour the
- * codec refuses -- comments in a stored legacy entry -- is written unchecked.
- * Method 13 must encode: the stream is on the wire. The seed and key material
- * are the ones read from the file, so a write that changes no value
- * reproduces the stored bytes exactly. */
+/* The patched text goes back into the envelope it came out of. The document
+ * codec must take the text and hand it back byte for byte: a splice that
+ * unbalanced the markup, or a construct the stream cannot carry, is refused
+ * instead of written unchecked -- whatever the entry's method. Method 13 must
+ * encode: the stream is on the wire. The seed and key material are the ones
+ * read from the file, so a write that changes no value reproduces the stored
+ * bytes exactly. */
 static int patch_to_payload(const tiu_zip_entry *e, const tiu_buf *stored, const tiu_buf *plain,
                             tiu_buf *out) {
     tiu_buf tok, back;
-    int encoded, rc = TIU_OK;
+    int rc;
 
     tiu_buf_init(&tok);
     tiu_buf_init(&back);
-    encoded = tiu_tixc_encode(plain->data, plain->len, &tok);
-    if (encoded == TIU_OK) {
+    rc = tiu_tixc_encode(plain->data, plain->len, &tok);
+    if (rc == TIU_OK) {
         rc = tiu_tixc_decode(tok.data, tok.len, &back);
         if (rc == TIU_OK && (back.len != plain->len
                              || memcmp(back.data, plain->data, back.len) != 0)) {
@@ -430,35 +468,31 @@ static int patch_to_payload(const tiu_zip_entry *e, const tiu_buf *stored, const
                           "TIXC stream unchanged");
             rc = TIU_E_FORMAT;
         }
-        if (rc != TIU_OK) goto done;
-    } else if (e->method == 13) {
-        rc = encoded;
-        goto done;
+    }
+    if (rc == TIU_OK) {
+        switch (e->method) {
+        case 13: {
+            tiu_m13_header h;
+
+            rc = tiu_m13_parse(stored->data, stored->len, &h);
+            if (rc == TIU_OK) rc = tiu_m13_encode(tok.data, tok.len, &h, out);
+            break;
+        }
+        case 8:
+            rc = tiu_deflate(plain->data, plain->len, 9, out);
+            break;
+        case 0:
+            rc = tiu_buf_append(out, plain->data, plain->len);
+            break;
+        default:
+            /* tiu_tns_decode_entry refused the method before any of this ran. */
+            tiu_error_set(TIU_E_FORMAT, "entry %s: compression method %u is not encodable",
+                          e->name, (unsigned)e->method);
+            rc = TIU_E_FORMAT;
+            break;
+        }
     }
 
-    switch (e->method) {
-    case 13: {
-        tiu_m13_header h;
-
-        rc = tiu_m13_parse(stored->data, stored->len, &h);
-        if (rc == TIU_OK) rc = tiu_m13_encode(tok.data, tok.len, &h, out);
-        break;
-    }
-    case 8:
-        rc = tiu_deflate(plain->data, plain->len, 9, out);
-        break;
-    case 0:
-        rc = tiu_buf_append(out, plain->data, plain->len);
-        break;
-    default:
-        /* tiu_tns_decode_entry refused the method before any of this ran. */
-        tiu_error_set(TIU_E_FORMAT, "entry %s: compression method %u is not encodable",
-                      e->name, (unsigned)e->method);
-        rc = TIU_E_FORMAT;
-        break;
-    }
-
-done:
     tiu_buf_free(&tok);
     tiu_buf_free(&back);
     return rc;
@@ -467,6 +501,10 @@ done:
 /* The mangled first header and a leading Document.xml are what make the file a
  * TI document rather than a ZIP wearing the extension. */
 static int check_document(const tiu_zip *z) {
+    if (!z->mangled_first) {
+        tiu_error_set(TIU_E_FORMAT, "not a .tns document: no *TIMLP first header");
+        return TIU_E_FORMAT;
+    }
     if (z->count == 0) {
         tiu_error_set(TIU_E_FORMAT, "container holds no entries");
         return TIU_E_FORMAT;
@@ -479,19 +517,50 @@ static int check_document(const tiu_zip *z) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti doc settings FILE [--set KEY VALUE ...]\n");
+    fprintf(stderr, "usage: ti doc settings FILE [-f] [--set KEY VALUE ...]\n");
     fprintf(stderr, "\nWithout --set, prints every setting in Document.xml as \"name = value\".\n");
     fprintf(stderr, "--set replaces the element KEY in the <settings> block, or appends it\n");
-    fprintf(stderr, "before the closing tag when it is not there yet.\n");
+    fprintf(stderr, "before the closing tag when it is not there yet, with the value's\n");
+    fprintf(stderr, "markup bytes written as references. A write asks first; -f, --force\n");
+    fprintf(stderr, "answers for it. FILE \"-\" can only be read.\n");
+}
+
+/* A write replaces the document on disk, so it needs -f or a real answer.
+ * stdin redirected is not an answer: a run that cannot be asked fails instead
+ * of reading whatever happens to be there. */
+static int confirm_rewrite(const char *file, const setting_set *sets, size_t nsets) {
+    char answer[8];
+    size_t k;
+
+    if (!isatty(STDIN_FILENO)) {
+        tiu_error_set(TIU_E_USAGE, "refusing to rewrite %s without -f "
+                      "(stdin is not a tty)", file);
+        return TIU_E_USAGE;
+    }
+    fprintf(stderr, "rewrite %s, setting:", file);
+    for (k = 0; k < nsets; k++) fprintf(stderr, " %s", sets[k].key);
+    fprintf(stderr, " [y/N] ");
+    if (fgets(answer, sizeof answer, stdin) == NULL
+            || (answer[0] != 'y' && answer[0] != 'Y')) {
+        tiu_error_set(TIU_E_USAGE, "aborted");
+        return TIU_E_USAGE;
+    }
+    return TIU_OK;
 }
 
 /* A key becomes an element name and a value its text: a byte that cannot sit
- * there would write a document no reader can parse. */
+ * there would write a document no reader can parse. A value may carry '&',
+ * '>' and '"' because apply_sets escapes them. */
 static int check_pair(const setting_set *s) {
     size_t i;
 
     if (s->key[0] == '\0') {
         tiu_error_set(TIU_E_USAGE, "--set: the key is empty");
+        return TIU_E_USAGE;
+    }
+    if (s->key[0] == '-' || s->key[0] == '?' || s->key[0] == '!'
+            || (s->key[0] >= '0' && s->key[0] <= '9')) {
+        tiu_error_set(TIU_E_USAGE, "--set: key \"%s\" cannot start with '%c'", s->key, s->key[0]);
         return TIU_E_USAGE;
     }
     for (i = 0; s->key[i] != '\0'; i++) {
@@ -501,10 +570,24 @@ static int check_pair(const setting_set *s) {
             tiu_error_set(TIU_E_USAGE, "--set: key \"%s\" cannot carry a '%c'", s->key, c);
             return TIU_E_USAGE;
         }
+        if (c == '=' || c == '"' || c == '\'' || c == '&' || c < 0x20) {
+            tiu_error_set(TIU_E_USAGE, "--set: key \"%s\" cannot carry byte 0x%02X", s->key,
+                          (unsigned)c);
+            return TIU_E_USAGE;
+        }
     }
     if (strchr(s->value, '<') != NULL) {
         tiu_error_set(TIU_E_USAGE, "--set: the value of \"%s\" cannot carry a '<'", s->key);
         return TIU_E_USAGE;
+    }
+    for (i = 0; s->value[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s->value[i];
+
+        if (c < 0x20 && c != '\t' && c != '\r' && c != '\n') {
+            tiu_error_set(TIU_E_USAGE, "--set: the value of \"%s\" cannot carry byte 0x%02X",
+                          s->key, (unsigned)c);
+            return TIU_E_USAGE;
+        }
     }
     return TIU_OK;
 }
@@ -516,10 +599,9 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
     tiu_buf raw, stored, plain, new_stored, out;
     tiu_zip z;
     tiu_kind kind;
-    bool zopen = false, opts = true;
+    bool zopen = false, opts = true, force = false;
     tiu_zip_item *items = NULL;
     tiu_buf *bufs = NULL;
-    uint16_t version;
     size_t k;
     int i, rc, npos = 0;
 
@@ -561,6 +643,10 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
             i += 2;
             continue;
         }
+        if (opts && (!strcmp(a, "-f") || !strcmp(a, "--force"))) {
+            force = true;
+            continue;
+        }
         if (opts && a[0] == '-' && a[1] != '\0') {
             tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
             usage();
@@ -577,6 +663,12 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
     }
     if (!file) {
         usage();
+        rc = TIU_E_USAGE;
+        goto done;
+    }
+    /* A write needs a file on disk to replace; stdin is not one. */
+    if (nsets != 0 && strcmp(file, "-") == 0) {
+        tiu_error_set(TIU_E_USAGE, "--set cannot rewrite \"-\": stdin is not a file");
         rc = TIU_E_USAGE;
         goto done;
     }
@@ -689,8 +781,13 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
         items[0].crc32 = tiu_crc32(plain.data, plain.len);
         items[0].usize = (uint32_t)plain.len;
 
-        version = z.version ? z.version : (uint16_t)TIU_TNS_VERSION_DEFAULT;
-        rc = tiu_zip_write(items, z.count, version, &out);
+        /* A rewrite replaces the document on disk: -f, or a real yes. A dry
+           run writes nothing, so it asks nothing. */
+        if (!force && !tiu_g.dry_run) {
+            rc = confirm_rewrite(file, sets, nsets);
+            if (rc != TIU_OK) goto done;
+        }
+        rc = tiu_zip_write(items, z.count, z.version, &out);
         if (rc != TIU_OK) goto done;
         rc = tiu_check_write(file);
         if (rc != TIU_OK) goto done;

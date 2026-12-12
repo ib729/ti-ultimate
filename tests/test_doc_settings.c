@@ -13,13 +13,14 @@
  *     attributes ignored, an absent block an empty report;
  *   - write: replace in place, append before the closing tag, several --set
  *     in one call, a key named twice applying twice, the first element of a
- *     name winning over a longer neighbour;
+ *     name winning over a longer neighbour, a value's markup bytes escaped to
+ *     references (every write passes -f: stdin here is not a tty);
  *   - byte preservation: the decoded document outside the splice, the
  *     companion entry, the container version and the entry timestamps; a
  *     method-13 write that changes no value reproduces the file byte for byte;
  *   - refusals: no complete settings block, a second block, keys and values
- *     that cannot live in element markup, non-documents -- all leaving the
- *     file exactly as it was;
+ *     that cannot live in element markup, --set on "-", non-documents -- all
+ *     leaving the file exactly as it was;
  *   - survival: the scanner fed every cut of a document, read and write,
  *     returning a clean code and never crashing.
  */
@@ -68,12 +69,21 @@ static const char SETTINGS_DOC_LANG_AB[] =
     "<settings><assessmentMode>0</assessmentMode><lang>b</lang><ddig>7</ddig></settings>"
     "<nps>1</nps></doc>";
 
+/* A value carrying every byte escaping touches, and the document that holds it
+   once the value has been written as references. */
+static const char SETTINGS_DOC_ESCAPED[] =
+    DECL "<doc ver=\"1.0\"><properties><product>28</product></properties>"
+    "<settings><assessmentMode>0</assessmentMode><lang>es</lang><ddig>7</ddig>"
+    "<k>a&amp;b&gt;c&quot;d</k></settings><nps>1</nps></doc>";
+
 /* The read form of the patched documents above. */
 static const char READ_LANG_FR[] = "assessmentMode = 0\nlang = fr\nddig = 7\n";
 static const char READ_BASE[] = "assessmentMode = 0\nlang = es\nddig = 7\n";
 static const char READ_EXAMCODE[] = "assessmentMode = 0\nlang = es\nddig = 7\nexamCode = 3\n";
 static const char READ_BOTH[] = "assessmentMode = 0\nlang = fr\nddig = 7\nexamCode = 3\n";
 static const char READ_LANG_LAST_WINS[] = "assessmentMode = 0\nlang = b\nddig = 7\n";
+static const char READ_ESCAPED[] =
+    "assessmentMode = 0\nlang = es\nddig = 7\nk = a&amp;b&gt;c&quot;d\n";
 
 /* A companion entry: arbitrary stored bytes that no settings write may touch. */
 static const uint8_t COMPANION[] = { 0x00, 0x01, 0x02, 0x54, 0x49, 0x58, 0x43, 0x00, 0xFF };
@@ -328,7 +338,7 @@ static void write_case(const char *xml, uint16_t method, const char *pairs[][2],
     tiu_buf bytes, raw, plain, other, after;
     tiu_zip z;
     char path[64];
-    char *argv[1 + 3 * 4];
+    char *argv[2 + 3 * 4];
     int argc = 1, p;
     char *got;
     int rc = -1;
@@ -344,6 +354,8 @@ static void write_case(const char *xml, uint16_t method, const char *pairs[][2],
         goto out;
     }
     argv[0] = path;
+    /* stdin here is not a tty, so the rewrite has to be forced. */
+    argv[argc++] = (char *)"-f";
     for (p = 0; p < npairs; p++) {
         argv[argc++] = (char *)"--set";
         argv[argc++] = (char *)pairs[p][0];
@@ -472,6 +484,10 @@ static void test_append(void) {
     WRITE_CASE(DECL "<doc><settings/><nps>1</nps></doc>", 0, empty, TIU_OK,
                DECL "<doc><settings><lang>fr</lang></settings><nps>1</nps></doc>",
                "lang = fr\n");
+    /* Whitespace between the '/' and the '>' does not hide the self-close. */
+    WRITE_CASE(DECL "<doc><settings / ><nps>1</nps></doc>", 0, empty, TIU_OK,
+               DECL "<doc><settings ><lang>fr</lang></settings><nps>1</nps></doc>",
+               "lang = fr\n");
 }
 
 static void test_multi_set(void) {
@@ -500,10 +516,20 @@ static void test_method13_write(void) {
     WRITE_CASE(SETTINGS_DOC, 13, one, TIU_OK, SETTINGS_DOC_LANG_FR, READ_LANG_FR);
 }
 
+static void test_escape(void) {
+    static const char *one[][2] = { { "k", "a&b>c\"d" } };
+
+    /* '&', '>' and '"' are legal text once escaped: the document holds the
+       references, the codec hands that text back byte for byte in both
+       flavours, and the read form reports the escaped value. */
+    WRITE_CASE(SETTINGS_DOC, 13, one, TIU_OK, SETTINGS_DOC_ESCAPED, READ_ESCAPED);
+    WRITE_CASE(SETTINGS_DOC, 0, one, TIU_OK, SETTINGS_DOC_ESCAPED, READ_ESCAPED);
+}
+
 static void test_noop_write_is_identical(void) {
     tiu_buf bytes, after;
     char path[64];
-    char *argv[4];
+    char *argv[5];
     char *got;
     int rc = -1;
 
@@ -519,12 +545,13 @@ static void test_noop_write_is_identical(void) {
     }
     /* Writing a value the document already holds changes no byte: the envelope
        keeps its seed, the entries their timestamps, the writer reproduces the
-       framing. */
+       framing. stdin is not a tty here, so the rewrite is forced. */
     argv[0] = path;
-    argv[1] = (char *)"--set";
-    argv[2] = (char *)"lang";
-    argv[3] = (char *)"es";
-    got = run_capture(4, argv, &rc);
+    argv[1] = (char *)"-f";
+    argv[2] = (char *)"--set";
+    argv[3] = (char *)"lang";
+    argv[4] = (char *)"es";
+    got = run_capture(5, argv, &rc);
     CHECK(rc == TIU_OK);
     expect(got, "", __LINE__);
     free(got);
@@ -545,7 +572,7 @@ out:
 static void test_verify_after_write(void) {
     tiu_buf bytes;
     char path[64];
-    char *argv[4];
+    char *argv[5];
     char *got;
     int rc = -1;
 
@@ -561,10 +588,11 @@ static void test_verify_after_write(void) {
         return;
     }
     argv[0] = path;
-    argv[1] = (char *)"--set";
-    argv[2] = (char *)"lang";
-    argv[3] = (char *)"fr";
-    got = run_capture(4, argv, &rc);
+    argv[1] = (char *)"-f";
+    argv[2] = (char *)"--set";
+    argv[3] = (char *)"lang";
+    argv[4] = (char *)"fr";
+    got = run_capture(5, argv, &rc);
     CHECK(rc == TIU_OK);
     free(got);
     got = run_capture_fn(tiu_cmd_tns_verify, 1, argv, &rc);
@@ -625,9 +653,35 @@ static void test_argument_errors(void) {
         free(got);
     }
     {
+        char *argv[] = { path, (char *)"--set", (char *)"bad=key", (char *)"v" };
+        got = run_capture(4, argv, &rc);
+        CHECK(rc == TIU_E_USAGE);          /* '=' cannot sit in a name */
+        free(got);
+    }
+    {
+        char *argv[] = { path, (char *)"--set", (char *)"1abc", (char *)"v" };
+        got = run_capture(4, argv, &rc);
+        CHECK(rc == TIU_E_USAGE);          /* and a name cannot start with a digit */
+        free(got);
+    }
+    {
+        char *argv[] = { path, (char *)"--set", (char *)"bad\"key", (char *)"v" };
+        got = run_capture(4, argv, &rc);
+        CHECK(rc == TIU_E_USAGE);          /* nor can a quote */
+        free(got);
+    }
+    {
         char *argv[] = { path, (char *)"--set", (char *)"lang", (char *)"a<b" };
         got = run_capture(4, argv, &rc);
         CHECK(rc == TIU_E_USAGE);          /* '<' cannot sit in text */
+        free(got);
+    }
+    {
+        char *argv[] = { (char *)"-", (char *)"-f", (char *)"--set", (char *)"lang",
+                         (char *)"fr" };
+
+        got = run_capture(5, argv, &rc);
+        CHECK(rc == TIU_E_USAGE);          /* stdin is read, never rewritten */
         free(got);
     }
     {
@@ -745,13 +799,14 @@ static void test_cut_survival(void) {
             free(got);
             /* The write form either splices or refuses; nothing else. */
             {
-                char *wargv[4];
+                char *wargv[5];
 
                 wargv[0] = path;
-                wargv[1] = (char *)"--set";
-                wargv[2] = (char *)"lang";
-                wargv[3] = (char *)"fr";
-                got = run_capture(4, wargv, &rc);
+                wargv[1] = (char *)"-f";
+                wargv[2] = (char *)"--set";
+                wargv[3] = (char *)"lang";
+                wargv[4] = (char *)"fr";
+                got = run_capture(5, wargv, &rc);
                 CHECK(rc == TIU_OK || rc == TIU_E_FORMAT);
                 free(got);
             }
@@ -769,6 +824,7 @@ int main(void) {
     test_multi_set();
     test_prefix_neighbour();
     test_method13_write();
+    test_escape();
     test_noop_write_is_identical();
     test_verify_after_write();
     test_refusals();
