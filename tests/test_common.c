@@ -1,5 +1,6 @@
 /*
- * Tests for the bounds fixes in src/common/str.c, alloc.c and buf.c.
+ * Tests for the bounds fixes in src/common/str.c, alloc.c, buf.c, zio.c and
+ * path.c.
  *
  * The point of every check here is a length that a careless implementation
  * treats as "one more": a zero capacity that underflows, a hex bound that
@@ -11,9 +12,15 @@
 #include "common/alloc.h"
 #include "common/buf.h"
 #include "common/err.h"
+#include "common/path.h"
 #include "common/str.h"
+#include "common/zio.h"
+#include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int failures;
 static int checks;
@@ -140,11 +147,141 @@ static void test_buf_read_file(void) {
     tiu_buf_free(&b);
 }
 
+/* ---- tiu_inflate -------------------------------------------------------- */
+
+static void test_inflate(void) {
+    tiu_buf z, out;
+
+    /* A zero-byte body is not an empty file, it is a stream with nothing in
+       it. Reporting success made every caller treat a truncated member as a
+       valid empty one. */
+    tiu_buf_init(&out);
+    tiu_error_clear();
+    ok(tiu_inflate("", 0, 0, &out) == TIU_E_FORMAT, "inflate: an empty stream is a format error");
+    ok(tiu_err.msg[0] != '\0', "inflate: an empty stream explains itself");
+    ok(out.len == 0, "inflate: an empty stream stores nothing");
+    tiu_buf_free(&out);
+
+    /* A declared size is a limit, not a hint. The bytes must be refused before
+       they reach the buffer, so out->len never passes the limit. */
+    tiu_buf_init(&z);
+    ok(tiu_deflate("0123456789", 10, 6, &z) == TIU_OK, "deflate: compresses a known string");
+    tiu_buf_init(&out);
+    tiu_error_clear();
+    ok(tiu_inflate(z.data, z.len, 4, &out) == TIU_E_FORMAT,
+       "inflate: a short out_limit is an error");
+    ok(out.len <= 4, "inflate: never stores past out_limit");
+    ok(tiu_err.msg[0] != '\0', "inflate: an oversized stream explains itself");
+    tiu_buf_free(&out);
+
+    /* The boundary itself must still pass. */
+    tiu_buf_init(&out);
+    ok(tiu_inflate(z.data, z.len, 10, &out) == TIU_OK, "inflate: an exact out_limit passes");
+    ok(out.len == 10 && memcmp(out.data, "0123456789", 10) == 0,
+       "inflate: an exact fit is byte exact");
+    tiu_buf_free(&out);
+
+    tiu_buf_init(&out);
+    ok(tiu_inflate(z.data, z.len, 0, &out) == TIU_OK, "inflate: no out_limit still decodes");
+    ok(out.len == 10, "inflate: an unlimited decode keeps every byte");
+    tiu_buf_free(&out);
+    tiu_buf_free(&z);
+}
+
+/* ---- tiu_path_join / tiu_path_dirname ----------------------------------- */
+
+static void test_path_bounds(void) {
+    char dst[8];
+
+    /* A truncated path used to be reported as success, so the caller wrote the
+       wrong file under a shorter name instead of stopping. */
+    memset(dst, 0xA5, sizeof dst);
+    tiu_error_clear();
+    ok(tiu_path_join(dst, 4, "abcdef", "ghij") == TIU_E_IO, "join: a short cap is an I/O error");
+    ok(tiu_err.msg[0] != '\0', "join: a short cap explains itself");
+    tiu_error_clear();
+    ok(tiu_path_dirname(dst, 4, "/abcdef/ghi") == TIU_E_IO, "dirname: a short cap is an I/O error");
+    ok(tiu_err.msg[0] != '\0', "dirname: a short cap explains itself");
+    ok(dst[3] == '\0', "dirname: a short cap still terminates the buffer");
+
+    /* The normal paths keep working. */
+    ok(tiu_path_join(dst, sizeof dst, "a/", "b") == TIU_OK, "join: still joins");
+    ok(strcmp(dst, "a/b") == 0, "join: keeps one slash");
+    ok(tiu_path_join(dst, sizeof dst, "a", "b") == TIU_OK, "join: still joins without a slash");
+    ok(strcmp(dst, "a/b") == 0, "join: inserts the slash");
+    ok(tiu_path_dirname(dst, sizeof dst, "/abcdef/ghi") == TIU_OK, "dirname: an exact fit works");
+    ok(strcmp(dst, "/abcdef") == 0, "dirname: drops the last component");
+    ok(tiu_path_dirname(dst, sizeof dst, "plain") == TIU_OK, "dirname: a bare name has no slash");
+    ok(strcmp(dst, ".") == 0, "dirname: a bare name yields dot");
+}
+
+/* ---- tiu_write_atomic --------------------------------------------------- */
+
+static int has_temp_sibling(const char *dir, const char *name) {
+    char prefix[128];
+    struct dirent *e;
+    DIR *d;
+    int found = 0;
+
+    snprintf(prefix, sizeof prefix, "%s.ti-tmp-", name);
+    d = opendir(dir);
+    if (!d) return 1;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, prefix, strlen(prefix)) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+static void test_write_atomic(void) {
+    char dir[] = "/tmp/tiu-common-XXXXXX";
+    char path[128];
+    struct stat st;
+    tiu_buf back;
+    char *made;
+    int n;
+
+    made = mkdtemp(dir);
+    ok(made != NULL, "write_atomic: a temp directory is available");
+    if (!made) return;
+    n = snprintf(path, sizeof path, "%s/note.txt", dir);
+    ok(n > 0 && (size_t)n < sizeof path, "write_atomic: the path fits");
+
+    tiu_error_clear();
+    ok(tiu_write_atomic(path, "hello\n", 6) == TIU_OK, "write_atomic: writes a new file");
+    tiu_buf_init(&back);
+    ok(tiu_buf_read_file(path, &back) == TIU_OK, "write_atomic: the file reads back");
+    ok(back.len == 6 && memcmp(back.data, "hello\n", 6) == 0, "write_atomic: the bytes are exact");
+    tiu_buf_free(&back);
+    ok(!has_temp_sibling(dir, "note.txt"), "write_atomic: no temp file survives a success");
+
+    /* An overwrite goes through the same temp file, and must keep the mode the
+       destination already had: mkstemp hands back 0600, not 0644. */
+    ok(chmod(path, 0644) == 0, "write_atomic: the destination mode can be set");
+    ok(tiu_write_atomic(path, "bye", 3) == TIU_OK, "write_atomic: overwrites an existing file");
+    tiu_buf_init(&back);
+    ok(tiu_buf_read_file(path, &back) == TIU_OK, "write_atomic: the overwrite reads back");
+    ok(back.len == 3 && memcmp(back.data, "bye", 3) == 0, "write_atomic: the overwrite is exact");
+    tiu_buf_free(&back);
+    ok(stat(path, &st) == 0 && (st.st_mode & 0777) == 0644,
+       "write_atomic: the overwrite keeps the destination mode");
+    ok(!has_temp_sibling(dir, "note.txt"), "write_atomic: no temp file survives an overwrite");
+
+    unlink(path);
+    rmdir(dir);
+}
+
 int main(void) {
     test_fmt_hex();
     test_strndup();
     test_buf_guards();
     test_buf_read_file();
+    test_inflate();
+    test_path_bounds();
+    test_write_atomic();
 
     if (failures) {
         printf("test_common: %d of %d checks failed\n", failures, checks);

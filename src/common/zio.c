@@ -27,8 +27,22 @@ uint32_t tiu_crc32(const void *p, size_t n) {
 int tiu_inflate(const void *src, size_t n, size_t out_limit, tiu_buf *out) {
     z_stream z;
     int rc;
+    size_t have;
     uint8_t chunk[65536];
-    if (n == 0) return TIU_OK;
+    if (n == 0) {
+        tiu_error_set(TIU_E_FORMAT, "empty deflate stream");
+        return TIU_E_FORMAT;
+    }
+    if (n > (size_t)(uInt)-1) {
+        tiu_error_set(TIU_E_FORMAT, "deflate stream of %zu bytes is too large", n);
+        return TIU_E_FORMAT;
+    }
+    /* A caller may hand in a buffer that already holds bytes: without this the
+       in-loop subtraction out_limit - out->len would wrap. */
+    if (out_limit && out->len > out_limit) {
+        tiu_error_set(TIU_E_FORMAT, "inflated data exceeds declared size");
+        return TIU_E_FORMAT;
+    }
     z.next_in = (Bytef *)src;
     z.avail_in = (uInt)n;
     z.zalloc = Z_NULL;
@@ -52,14 +66,17 @@ int tiu_inflate(const void *src, size_t n, size_t out_limit, tiu_buf *out) {
             tiu_error_set(TIU_E_FORMAT, "corrupt deflate stream (zlib %d)", rc);
             return TIU_E_FORMAT;
         }
-        if (tiu_buf_append(out, chunk, sizeof chunk - z.avail_out) != TIU_OK) {
-            inflateEnd(&z);
-            return TIU_E_IO;
-        }
-        if (out_limit && out->len > out_limit) {
+        /* Refuse before storing: a declared size must never be overshot even
+           by one chunk, and the bytes must not reach the caller's buffer. */
+        have = sizeof chunk - z.avail_out;
+        if (out_limit && have > out_limit - out->len) {
             inflateEnd(&z);
             tiu_error_set(TIU_E_FORMAT, "inflated data exceeds declared size");
             return TIU_E_FORMAT;
+        }
+        if (tiu_buf_append(out, chunk, have) != TIU_OK) {
+            inflateEnd(&z);
+            return TIU_E_IO;
         }
     } while (rc != Z_STREAM_END);
     if (z.avail_in > 0) {
@@ -75,6 +92,10 @@ int tiu_deflate(const void *src, size_t n, int level, tiu_buf *out) {
     z_stream z;
     int rc;
     uint8_t chunk[65536];
+    if (n > (size_t)(uInt)-1) {
+        tiu_error_set(TIU_E_IO, "input of %zu bytes is too large to deflate", n);
+        return TIU_E_IO;
+    }
     z.next_in = (Bytef *)src;
     z.avail_in = (uInt)n;
     z.zalloc = Z_NULL;

@@ -13,18 +13,29 @@ void tiu_json_init(tiu_json *j) {
 
 void tiu_json_free(tiu_json *j) { tiu_buf_free(&j->b); }
 
+/* Every append goes through here: the first failure marks the document dead
+   and later appends become no-ops, so a half-built document is never handed
+   back as if it were complete. */
+static void json_add(tiu_json *j, const void *p, size_t n) {
+    if (j->failed) return;
+    if (tiu_buf_append(&j->b, p, n) != TIU_OK) {
+        j->failed = true;
+        if (tiu_err.msg[0] == '\0') tiu_error_set(TIU_E_IO, "json: out of memory");
+    }
+}
+
 static void indent(tiu_json *j) {
     int i;
     if (tiu_pretty_json()) {
-        tiu_buf_put8(&j->b, '\n');
-        for (i = 0; i < j->depth; i++) tiu_buf_append(&j->b, "  ", 2);
+        json_add(j, "\n", 1);
+        for (i = 0; i < j->depth; i++) json_add(j, "  ", 2);
     }
 }
 
 static void sep(tiu_json *j) {
     if (j->key) { j->key = false; return; }
     if (j->depth <= 0) return;
-    if (!j->empty[j->depth - 1]) tiu_buf_put8(&j->b, ',');
+    if (!j->empty[j->depth - 1]) json_add(j, ",", 1);
     j->empty[j->depth - 1] = false;
     indent(j);
 }
@@ -43,90 +54,112 @@ static bool room(tiu_json *j) {
 void tiu_json_obj_open(tiu_json *j) {
     if (!room(j)) return;
     sep(j);
-    tiu_buf_put8(&j->b, '{');
+    json_add(j, "{", 1);
     if (j->depth < TIU_JSON_DEPTH) { j->empty[j->depth] = true; }
     j->depth++;
 }
 
 void tiu_json_obj_close(tiu_json *j) {
-    if (!j->failed && j->depth > 0) j->depth--;
+    if (j->failed) return;
+    if (j->depth > 0) j->depth--;
     if (j->depth >= 0 && j->depth < TIU_JSON_DEPTH && !j->empty[j->depth]) indent(j);
-    tiu_buf_put8(&j->b, '}');
+    json_add(j, "}", 1);
 }
 
 void tiu_json_arr_open(tiu_json *j) {
     if (!room(j)) return;
     sep(j);
-    tiu_buf_put8(&j->b, '[');
+    json_add(j, "[", 1);
     if (j->depth < TIU_JSON_DEPTH) { j->empty[j->depth] = true; }
     j->depth++;
 }
 
 void tiu_json_arr_close(tiu_json *j) {
-    if (!j->failed && j->depth > 0) j->depth--;
+    if (j->failed) return;
+    if (j->depth > 0) j->depth--;
     if (j->depth >= 0 && j->depth < TIU_JSON_DEPTH && !j->empty[j->depth]) indent(j);
-    tiu_buf_put8(&j->b, ']');
+    json_add(j, "]", 1);
 }
 
 void tiu_json_key(tiu_json *j, const char *k) {
+    if (j->failed) return;
+    if (!k) {
+        j->failed = true;
+        tiu_error_set(TIU_E_USAGE, "json: null key");
+        return;
+    }
     sep(j);
-    tiu_buf_put8(&j->b, '"');
+    json_add(j, "\"", 1);
     for (; *k; k++) {
         unsigned char c = (unsigned char)*k;
-        if (c == '"' || c == '\\') { tiu_buf_put8(&j->b, '\\'); tiu_buf_put8(&j->b, c); }
+        if (c == '\"' || c == '\\') { json_add(j, "\\", 1); json_add(j, &c, 1); }
         else if (c < 0x20) {
             char esc[8];
             snprintf(esc, sizeof esc, "\\u%04x", c);
-            tiu_buf_append(&j->b, esc, 6);
-        } else tiu_buf_put8(&j->b, c);
+            json_add(j, esc, 6);
+        } else json_add(j, &c, 1);
     }
-    tiu_buf_append(&j->b, "\": ", 3);
+    json_add(j, "\": ", 3);
     j->key = true;
 }
 
 void tiu_json_str(tiu_json *j, const char *v) {
+    if (j->failed) return;
     sep(j);
-    if (!v) { tiu_buf_append(&j->b, "null", 4); return; }
-    tiu_buf_put8(&j->b, '"');
+    if (!v) { json_add(j, "null", 4); return; }
+    json_add(j, "\"", 1);
     for (; *v; v++) {
         unsigned char c = (unsigned char)*v;
-        if (c == '"' || c == '\\') { tiu_buf_put8(&j->b, '\\'); tiu_buf_put8(&j->b, c); }
+        if (c == '\"' || c == '\\') { json_add(j, "\\", 1); json_add(j, &c, 1); }
         else if (c < 0x20) {
             char esc[8];
             snprintf(esc, sizeof esc, "\\u%04x", c);
-            tiu_buf_append(&j->b, esc, 6);
-        } else tiu_buf_put8(&j->b, c);
+            json_add(j, esc, 6);
+        } else json_add(j, &c, 1);
     }
-    tiu_buf_put8(&j->b, '"');
+    json_add(j, "\"", 1);
 }
 
 void tiu_json_uint(tiu_json *j, uint64_t v) {
     char t[32];
+    if (j->failed) return;
     sep(j);
     snprintf(t, sizeof t, "%llu", (unsigned long long)v);
-    tiu_buf_append(&j->b, t, strlen(t));
+    json_add(j, t, strlen(t));
 }
 
 void tiu_json_int(tiu_json *j, int64_t v) {
     char t[32];
+    if (j->failed) return;
     sep(j);
     snprintf(t, sizeof t, "%lld", (long long)v);
-    tiu_buf_append(&j->b, t, strlen(t));
+    json_add(j, t, strlen(t));
 }
 
 void tiu_json_bool(tiu_json *j, bool v) {
+    if (j->failed) return;
     sep(j);
-    if (v) tiu_buf_append(&j->b, "true", 4);
-    else tiu_buf_append(&j->b, "false", 5);
+    if (v) json_add(j, "true", 4);
+    else json_add(j, "false", 5);
 }
 
 void tiu_json_raw(tiu_json *j, const char *js) {
+    if (j->failed) return;
+    if (!js) {
+        j->failed = true;
+        tiu_error_set(TIU_E_USAGE, "json: null raw value");
+        return;
+    }
     sep(j);
-    tiu_buf_append(&j->b, js, strlen(js));
+    json_add(j, js, strlen(js));
 }
 
 const char *tiu_json_text(tiu_json *j) {
     if (j->failed || !j->b.data) return "";
-    tiu_buf_put8(&j->b, '\0');
+    if (tiu_buf_put8(&j->b, '\0') != TIU_OK) {
+        j->failed = true;
+        if (tiu_err.msg[0] == '\0') tiu_error_set(TIU_E_IO, "json: out of memory");
+        return "";
+    }
     return j->b.data ? (const char *)j->b.data : "";
 }
