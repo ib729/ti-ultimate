@@ -20,6 +20,7 @@
 #include "common/path.h"
 #include "common/str.h"
 #include "common/zio.h"
+#include "img/imgw.h"
 #include "tns/basic.h"
 #include "tns/container.h"
 #include "tns/decode.h"
@@ -40,13 +41,17 @@ enum tns_new_kind {
     TNS_NEW_TEXT,
     TNS_NEW_LUA,
     TNS_NEW_PY,
-    TNS_NEW_BASIC
+    TNS_NEW_BASIC,
+    TNS_NEW_IMG
 };
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns [--type text|lua|py|basic] [-f]\n");
-    fprintf(stderr, "\nCreate a .tns document from text, Lua (.lua), Python (.py), or TI-Basic (.tib).\n");
-    fprintf(stderr, "With no --type, the input extension decides (.lua, .py, .tib, else text).\n");
+    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns [--type text|lua|py|basic|img] "
+                    "[--res [VAR=]IMG ...] [-f]\n");
+    fprintf(stderr, "\nCreate a .tns document from text, Lua (.lua), Python (.py), "
+                    "TI-Basic (.tib),\n");
+    fprintf(stderr, "or PNG/TI-BMP images (.png, .bmp). With no --type, the input "
+                    "extension decides.\n");
 }
 
 static bool ends_with_ci(const char *s, const char *tail) {
@@ -198,8 +203,10 @@ static int parse_new_kind(const char *s, enum tns_new_kind *out) {
     else if (tiu_stricmp(s, "lua") == 0) *out = TNS_NEW_LUA;
     else if (tiu_stricmp(s, "py") == 0 || tiu_stricmp(s, "python") == 0) *out = TNS_NEW_PY;
     else if (tiu_stricmp(s, "basic") == 0 || tiu_stricmp(s, "tib") == 0) *out = TNS_NEW_BASIC;
+    else if (tiu_stricmp(s, "img") == 0 || tiu_stricmp(s, "png") == 0 ||
+             tiu_stricmp(s, "image") == 0) *out = TNS_NEW_IMG;
     else {
-        tiu_error_set(TIU_E_USAGE, "unknown type %s (expected text, lua, py, basic)", s);
+        tiu_error_set(TIU_E_USAGE, "unknown type %s (expected text, lua, py, basic, img)", s);
         return TIU_E_USAGE;
     }
     return TIU_OK;
@@ -301,31 +308,233 @@ static int build_text_prob(const char *in_path, tiu_buf *prob, size_t *lines) {
     return rc;
 }
 
-static int build_lua_prob(const char *in_path, tiu_buf *prob) {
-    static const char head[] =
+typedef struct {
+    char        var[128];
+    char        entry[256];
+    const char *path;
+} tns_res_item;
+
+static bool is_lua_ident(const char *s) {
+    if (!s || !s[0]) return false;
+    for (size_t i = 0; s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        bool alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        bool digit = (c >= '0' && c <= '9');
+        if (i == 0 ? !alpha : (!alpha && !digit)) return false;
+    }
+    return true;
+}
+
+static int parse_res_spec(const char *spec, tns_res_item *out) {
+    const char *eq = strchr(spec, '=');
+
+    memset(out, 0, sizeof *out);
+    if (eq != NULL) {
+        size_t vlen = (size_t)(eq - spec);
+        if (vlen == 0 || vlen >= sizeof out->var || eq[1] == '\0') {
+            tiu_error_set(TIU_E_USAGE, "bad --res \"%s\": expected [VAR=]IMG", spec);
+            return TIU_E_USAGE;
+        }
+        memcpy(out->var, spec, vlen);
+        out->var[vlen] = '\0';
+        if (!is_lua_ident(out->var)) {
+            tiu_error_set(TIU_E_USAGE, "bad --res variable \"%s\": want Lua identifier",
+                          out->var);
+            return TIU_E_USAGE;
+        }
+        out->path = eq + 1;
+    } else {
+        const char *base = strcmp(spec, "-") == 0 ? "img" : tiu_basename(spec);
+        size_t len = 0;
+
+        if (!spec[0]) {
+            tiu_error_set(TIU_E_USAGE, "empty --res path");
+            return TIU_E_USAGE;
+        }
+        for (const char *p = base; *p && *p != '.' && len + 1 < sizeof out->var; p++) {
+            unsigned char c = (unsigned char)*p;
+            bool alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+            bool digit = (c >= '0' && c <= '9');
+            if (len == 0) out->var[len++] = alpha ? (char)c : '_';
+            else out->var[len++] = (alpha || digit) ? (char)c : '_';
+        }
+        if (len == 0) snprintf(out->var, sizeof out->var, "img");
+        else out->var[len] = '\0';
+        out->path = spec;
+    }
+    snprintf(out->entry, sizeof out->entry, "%s.bmp", out->var);
+    return TIU_OK;
+}
+
+static int append_res_len(tiu_buf *b, size_t n) {
+    char tri[3];
+
+    if (n >= 26u * 26u * 26u) {
+        tiu_error_set(TIU_E_FORMAT, "resource name too long for _RES descriptor");
+        return TIU_E_FORMAT;
+    }
+    tri[0] = (char)('A' + (n / (26u * 26u)));
+    tri[1] = (char)('A' + ((n / 26u) % 26u));
+    tri[2] = (char)('A' + (n % 26u));
+    return tiu_buf_append(b, tri, 3);
+}
+
+static int build_script_app_prob(const char *pbname, const uint8_t *lua_src, size_t lua_len,
+                                 const tns_res_item *res, size_t nres, tiu_buf *prob) {
+    static const char head_fmt[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" "
-        "ver=\"1.0\" pbname=\"Lua\"><sym></sym><card clay=\"0\" h1=\"10000\" "
+        "ver=\"1.0\" pbname=\"%s\"><sym></sym><card clay=\"0\" h1=\"10000\" "
         "h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard>"
         "<flag>0</flag><wdgt xmlns:sc=\"urn:TI.ScriptApp\" type=\"TI.ScriptApp\" "
         "ver=\"1.0\"><sc:mFlags>1024</sc:mFlags><sc:value>0</sc:value>"
         "<sc:cry>0</sc:cry><sc:legal>none</sc:legal><sc:schk>false</sc:schk>"
         "<sc:guid>";
-    static const char mid[] = "</sc:guid><sc:script version=\"512\" id=\"0\">";
+    static const char mid_script[] = "<sc:script version=\"512\" id=\"0\">";
     static const char tail[] = "</sc:script></wdgt></card></prob>";
-    tiu_buf src;
+    static const char md_open[] =
+        "</sc:img_info><sc:md><sc:mde name=\"_RES\" prop=\"67108864\">AAC";
+    static const char md_close[] = "</sc:mde></sc:md>";
     char guid[33];
+    int rc;
+
+    fill_guid_hex(guid);
+    rc = tiu_buf_appendf(prob, head_fmt, pbname);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, guid, 32);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, "</sc:guid>", 10);
+    if (rc == TIU_OK && nres > 0) {
+        rc = tiu_buf_append(prob, "<sc:img_info>", 13);
+        for (size_t k = 0; rc == TIU_OK && k < nres; k++) {
+            rc = tiu_buf_append(prob, "<sc:iname>", 10);
+            if (rc == TIU_OK) rc = append_escaped(prob, res[k].entry, strlen(res[k].entry));
+            if (rc == TIU_OK) rc = tiu_buf_append(prob, "</sc:iname>", 11);
+        }
+        if (rc == TIU_OK) rc = tiu_buf_append(prob, md_open, sizeof md_open - 1);
+        for (size_t k = 0; rc == TIU_OK && k < nres; k++) {
+            rc = append_res_len(prob, strlen(res[k].entry));
+            if (rc == TIU_OK) rc = append_escaped(prob, res[k].entry, strlen(res[k].entry));
+            if (rc == TIU_OK) rc = append_res_len(prob, strlen(res[k].var));
+            if (rc == TIU_OK) rc = append_escaped(prob, res[k].var, strlen(res[k].var));
+        }
+        if (rc == TIU_OK) rc = tiu_buf_append(prob, md_close, sizeof md_close - 1);
+    }
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, mid_script, sizeof mid_script - 1);
+    if (rc == TIU_OK) rc = append_cdata(prob, lua_src, lua_len);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, tail, sizeof tail - 1);
+    return rc;
+}
+
+static int build_lua_prob(const char *in_path, const tns_res_item *res, size_t nres,
+                          tiu_buf *prob) {
+    tiu_buf src;
     int rc;
 
     tiu_buf_init(&src);
     rc = tiu_buf_read_file(in_path, &src);
-    fill_guid_hex(guid);
-    if (rc == TIU_OK) rc = tiu_buf_append(prob, head, sizeof head - 1);
-    if (rc == TIU_OK) rc = tiu_buf_append(prob, guid, 32);
-    if (rc == TIU_OK) rc = tiu_buf_append(prob, mid, sizeof mid - 1);
-    if (rc == TIU_OK) rc = append_cdata(prob, src.data, src.len);
-    if (rc == TIU_OK) rc = tiu_buf_append(prob, tail, sizeof tail - 1);
+    if (rc == TIU_OK) {
+        rc = build_script_app_prob("Lua", src.data, src.len, res, nres, prob);
+    }
     tiu_buf_free(&src);
     return rc;
+}
+
+static int build_img_viewer_lua(const tns_res_item *res, size_t nres, tiu_buf *lua_out) {
+    static const char body_single[] =
+        "local raw = image.new(_R.IMG.img)\n"
+        "local cur = nil\n"
+        "local cw, ch = 0, 0\n"
+        "function on.paint(gc)\n"
+        "  local w, h = platform.window:width(), platform.window:height()\n"
+        "  if w <= 0 or h <= 0 then return end\n"
+        "  local iw, ih = raw:width(), raw:height()\n"
+        "  local s = math.min(w / iw, h / ih)\n"
+        "  local tw = math.max(1, math.floor(iw * s + 0.5))\n"
+        "  local th = math.max(1, math.floor(ih * s + 0.5))\n"
+        "  if not cur or cw ~= tw or ch ~= th then\n"
+        "    cur = raw:copy(tw, th)\n"
+        "    cw, ch = tw, th\n"
+        "  end\n"
+        "  gc:setColorRGB(0, 0, 0)\n"
+        "  gc:fillRect(0, 0, w, h)\n"
+        "  gc:drawImage(cur, math.floor((w - tw) / 2), math.floor((h - th) / 2))\n"
+        "end\n";
+    static const char body_multi[] =
+        "local idx, cur, ci, cw, ch = 1, nil, 0, 0, 0\n"
+        "local function step(d)\n"
+        "  idx = ((idx - 1 + d) % #srcs) + 1\n"
+        "  platform.window:invalidate()\n"
+        "end\n"
+        "function on.arrowKey(k)\n"
+        "  if k == \"left\" or k == \"up\" then step(-1)\n"
+        "  elseif k == \"right\" or k == \"down\" then step(1) end\n"
+        "end\n"
+        "function on.charIn(c)\n"
+        "  if c == \"p\" or c == \"b\" then step(-1)\n"
+        "  elseif c == \"n\" or c == \" \" then step(1) end\n"
+        "end\n"
+        "function on.paint(gc)\n"
+        "  local w, h = platform.window:width(), platform.window:height()\n"
+        "  if w <= 0 or h <= 0 then return end\n"
+        "  local raw = image.new(srcs[idx])\n"
+        "  local iw, ih = raw:width(), raw:height()\n"
+        "  local s = math.min(w / iw, h / ih)\n"
+        "  local tw = math.max(1, math.floor(iw * s + 0.5))\n"
+        "  local th = math.max(1, math.floor(ih * s + 0.5))\n"
+        "  if not cur or ci ~= idx or cw ~= tw or ch ~= th then\n"
+        "    cur = raw:copy(tw, th)\n"
+        "    ci, cw, ch = idx, tw, th\n"
+        "  end\n"
+        "  gc:setColorRGB(0, 0, 0)\n"
+        "  gc:fillRect(0, 0, w, h)\n"
+        "  gc:drawImage(cur, math.floor((w - tw) / 2), math.floor((h - th) / 2))\n"
+        "end\n";
+    int rc;
+
+    if (nres == 1) {
+        return tiu_buf_append(lua_out, body_single, sizeof body_single - 1);
+    }
+    rc = tiu_buf_append(lua_out, "local srcs = { ", 15);
+    for (size_t k = 0; rc == TIU_OK && k < nres; k++) {
+        rc = tiu_buf_appendf(lua_out, "%s_R.IMG.%s", k == 0 ? "" : ", ", res[k].var);
+    }
+    if (rc == TIU_OK) rc = tiu_buf_append(lua_out, " }\n", 3);
+    if (rc == TIU_OK) rc = tiu_buf_append(lua_out, body_multi, sizeof body_multi - 1);
+    return rc;
+}
+
+static int add_img_entries(const tns_res_item *res, size_t nres, uint16_t dos_time,
+                           uint16_t dos_date, tiu_zip_item *items, tiu_buf *bufs) {
+    for (size_t k = 0; k < nres; k++) {
+        tiu_buf bmp;
+        int rc;
+
+        for (size_t j = 0; j < k; j++) {
+            if (tiu_stricmp(res[j].var, res[k].var) == 0 ||
+                tiu_stricmp(res[j].entry, res[k].entry) == 0) {
+                tiu_error_set(TIU_E_USAGE, "duplicate image resource \"%s\"", res[k].var);
+                return TIU_E_USAGE;
+            }
+        }
+        tiu_buf_init(&bmp);
+        rc = tiu_img_read_to_tibmp(res[k].path, &bmp, NULL, NULL);
+        if (rc == TIU_OK && bmp.len > 0xFFFFFFFFu) {
+            tiu_error_set(TIU_E_FORMAT, "%s is too large for a ZIP entry", res[k].path);
+            rc = TIU_E_FORMAT;
+        }
+        if (rc == TIU_OK) rc = tiu_deflate(bmp.data, bmp.len, 9, &bufs[k]);
+        if (rc == TIU_OK) {
+            snprintf(items[k].name, sizeof items[k].name, "%s", res[k].entry);
+            items[k].method = 8;
+            items[k].dos_time = dos_time;
+            items[k].dos_date = dos_date;
+            items[k].crc32 = tiu_crc32(bmp.data, bmp.len);
+            items[k].usize = (uint32_t)bmp.len;
+            items[k].data = bufs[k].data;
+            items[k].size = bufs[k].len;
+        }
+        tiu_buf_free(&bmp);
+        if (rc != TIU_OK) return rc;
+    }
+    return TIU_OK;
 }
 
 static int build_py_prob(const char *primary_name, tiu_buf *prob) {
@@ -410,6 +619,8 @@ static void init_xml_item(tiu_zip_item *it, const char *name, uint16_t dos_time,
 
 int tiu_cmd_tns_new(int argc, char **argv) {
     const char **inputs = NULL;
+    const char **res_specs = NULL;
+    tns_res_item *res = NULL;
     const char *out_path = NULL;
     enum tns_new_kind kind = TNS_NEW_AUTO;
     bool force = false, opts = true;
@@ -418,11 +629,21 @@ int tiu_cmd_tns_new(int argc, char **argv) {
     tiu_zip_item *items = NULL;
     tiu_m13_header hdoc, hprob;
     uint16_t dos_time = 0, dos_date = 0;
-    size_t ninputs = 0, nextra = 0, lines = 0, k;
+    size_t ninputs = 0, nres = 0, nextra = 0, lines = 0, k;
     int i, rc = TIU_OK;
 
+    tiu_buf_init(&prob);
+    tiu_buf_init(&doc);
+    tiu_buf_init(&pdoc);
+    tiu_buf_init(&pprob);
+    tiu_buf_init(&out);
+
     inputs = tiu_zalloc(((size_t)argc + 1) * sizeof *inputs);
-    if (inputs == NULL) return TIU_E_IO;
+    res_specs = tiu_zalloc(((size_t)argc + 1) * sizeof *res_specs);
+    if (inputs == NULL || res_specs == NULL) {
+        rc = TIU_E_IO;
+        goto done;
+    }
 
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
@@ -439,8 +660,8 @@ int tiu_cmd_tns_new(int argc, char **argv) {
                 if (++i >= argc) {
                     tiu_error_set(TIU_E_USAGE, "-o needs a file name");
                     usage();
-                    tiu_free(inputs);
-                    return TIU_E_USAGE;
+                    rc = TIU_E_USAGE;
+                    goto done;
                 }
                 out_path = argv[i];
                 continue;
@@ -453,61 +674,94 @@ int tiu_cmd_tns_new(int argc, char **argv) {
                 if (++i >= argc) {
                     tiu_error_set(TIU_E_USAGE, "--type needs a kind");
                     usage();
-                    tiu_free(inputs);
-                    return TIU_E_USAGE;
+                    rc = TIU_E_USAGE;
+                    goto done;
                 }
                 rc = parse_new_kind(argv[i], &kind);
-                if (rc != TIU_OK) { tiu_free(inputs); return rc; }
+                if (rc != TIU_OK) goto done;
                 continue;
             }
             if (!strncmp(a, "--type=", 7)) {
                 rc = parse_new_kind(a + 7, &kind);
-                if (rc != TIU_OK) { tiu_free(inputs); return rc; }
+                if (rc != TIU_OK) goto done;
+                continue;
+            }
+            if (!strcmp(a, "--res")) {
+                if (++i >= argc) {
+                    tiu_error_set(TIU_E_USAGE, "--res needs [VAR=]IMG");
+                    usage();
+                    rc = TIU_E_USAGE;
+                    goto done;
+                }
+                res_specs[nres++] = argv[i];
+                continue;
+            }
+            if (!strncmp(a, "--res=", 6)) {
+                res_specs[nres++] = a + 6;
                 continue;
             }
             tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
             usage();
-            tiu_free(inputs);
-            return TIU_E_USAGE;
+            rc = TIU_E_USAGE;
+            goto done;
         }
         inputs[ninputs++] = a;
     }
     if (ninputs == 0 || !out_path) {
         usage();
-        tiu_free(inputs);
-        return TIU_E_USAGE;
+        rc = TIU_E_USAGE;
+        goto done;
     }
     if (kind == TNS_NEW_AUTO) {
         if (ends_with_ci(inputs[0], ".lua")) kind = TNS_NEW_LUA;
         else if (ends_with_ci(inputs[0], ".py")) kind = TNS_NEW_PY;
         else if (ends_with_ci(inputs[0], ".tib")) kind = TNS_NEW_BASIC;
-        else kind = TNS_NEW_TEXT;
+        else if (ends_with_ci(inputs[0], ".png") || ends_with_ci(inputs[0], ".bmp")) {
+            kind = TNS_NEW_IMG;
+        } else {
+            kind = TNS_NEW_TEXT;
+        }
     }
-    if (kind != TNS_NEW_PY && ninputs > 1) {
+    if (kind != TNS_NEW_PY && kind != TNS_NEW_IMG && ninputs > 1) {
         tiu_error_set(TIU_E_USAGE, "unexpected argument %s", inputs[1]);
         usage();
-        tiu_free(inputs);
-        return TIU_E_USAGE;
+        rc = TIU_E_USAGE;
+        goto done;
+    }
+    if (nres > 0 && kind != TNS_NEW_LUA) {
+        tiu_error_set(TIU_E_USAGE, "--res is only supported with lua");
+        rc = TIU_E_USAGE;
+        goto done;
     }
     if (!out_path[0] || !strcmp(out_path, "-")) {
         tiu_error_set(TIU_E_USAGE, "-o needs a file: a document container is binary");
-        tiu_free(inputs);
-        return TIU_E_USAGE;
+        rc = TIU_E_USAGE;
+        goto done;
     }
     rc = guard_destination(out_path, force);
-    if (rc != TIU_OK) {
-        tiu_free(inputs);
-        return rc;
+    if (rc != TIU_OK) goto done;
+
+    tiu_zip_now(&dos_time, &dos_date);
+    if (kind == TNS_NEW_IMG) {
+        nres = ninputs;
+        res = tiu_zalloc(nres * sizeof *res);
+        if (res == NULL) { rc = TIU_E_IO; goto done; }
+        for (k = 0; k < nres; k++) {
+            snprintf(res[k].entry, sizeof res[k].entry, "page%zu.bmp", k);
+            if (nres == 1) snprintf(res[k].var, sizeof res[k].var, "img");
+            else snprintf(res[k].var, sizeof res[k].var, "img%zu", k + 1);
+            res[k].path = inputs[k];
+        }
+    } else if (kind == TNS_NEW_LUA && nres > 0) {
+        res = tiu_zalloc(nres * sizeof *res);
+        if (res == NULL) { rc = TIU_E_IO; goto done; }
+        for (k = 0; k < nres; k++) {
+            rc = parse_res_spec(res_specs[k], &res[k]);
+            if (rc != TIU_OK) goto done;
+        }
     }
 
-    tiu_buf_init(&prob);
-    tiu_buf_init(&doc);
-    tiu_buf_init(&pdoc);
-    tiu_buf_init(&pprob);
-    tiu_buf_init(&out);
-    tiu_zip_now(&dos_time, &dos_date);
-
-    nextra = (kind == TNS_NEW_PY) ? ninputs : 0;
+    nextra = (kind == TNS_NEW_PY) ? ninputs : nres;
     items = tiu_zalloc((2 + nextra) * sizeof *items);
     if (nextra > 0) extra_bufs = tiu_zalloc(nextra * sizeof *extra_bufs);
     if (items == NULL || (nextra > 0 && extra_bufs == NULL)) {
@@ -518,7 +772,19 @@ int tiu_cmd_tns_new(int argc, char **argv) {
     if (kind == TNS_NEW_TEXT) {
         rc = build_text_prob(inputs[0], &prob, &lines);
     } else if (kind == TNS_NEW_LUA) {
-        rc = build_lua_prob(inputs[0], &prob);
+        if (nres > 0) {
+            rc = add_img_entries(res, nres, dos_time, dos_date, items + 2, extra_bufs);
+        }
+        if (rc == TIU_OK) rc = build_lua_prob(inputs[0], res, nres, &prob);
+    } else if (kind == TNS_NEW_IMG) {
+        tiu_buf lua;
+        tiu_buf_init(&lua);
+        rc = add_img_entries(res, nres, dos_time, dos_date, items + 2, extra_bufs);
+        if (rc == TIU_OK) rc = build_img_viewer_lua(res, nres, &lua);
+        if (rc == TIU_OK) {
+            rc = build_script_app_prob("Image", lua.data, lua.len, res, nres, &prob);
+        }
+        tiu_buf_free(&lua);
     } else if (kind == TNS_NEW_BASIC) {
         tiu_buf src;
         tiu_buf_init(&src);
@@ -564,7 +830,10 @@ int tiu_cmd_tns_new(int argc, char **argv) {
         if (kind == TNS_NEW_TEXT) {
             tiu_progress("wrote %s (%zu lines, %zu bytes)", out_path, lines, out.len);
         } else if (kind == TNS_NEW_LUA) {
-            tiu_progress("wrote %s (lua, %zu bytes)", out_path, out.len);
+            tiu_progress("wrote %s (lua, %zu resource(s), %zu bytes)",
+                         out_path, nres, out.len);
+        } else if (kind == TNS_NEW_IMG) {
+            tiu_progress("wrote %s (%zu image(s), %zu bytes)", out_path, nres, out.len);
         } else if (kind == TNS_NEW_BASIC) {
             tiu_progress("wrote %s (basic, %zu bytes)", out_path, out.len);
         } else {
@@ -579,6 +848,8 @@ done:
     }
     tiu_free(extra_bufs);
     tiu_free(items);
+    tiu_free(res);
+    tiu_free(res_specs);
     tiu_free(inputs);
     tiu_buf_free(&prob);
     tiu_buf_free(&doc);

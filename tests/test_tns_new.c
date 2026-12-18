@@ -23,6 +23,7 @@
 #include "common/buf.h"
 #include "common/err.h"
 #include "common/zio.h"
+#include "img/img.h"
 #include "tns/decode.h"
 #include "tns/zip.h"
 #include <stdbool.h>
@@ -622,6 +623,129 @@ static void test_python(void) {
     }
 }
 
+static void put_png(const char *name, uint32_t w, uint32_t h, uint32_t rgba) {
+    char path[WORK_CAP];
+    tiu_img img;
+    tiu_buf png;
+    uint32_t *px;
+    FILE *f;
+
+    px = malloc((size_t)w * h * sizeof *px);
+    if (!px) exit(1);
+    for (size_t i = 0; i < (size_t)w * h; i++) px[i] = rgba;
+    img.width = w;
+    img.height = h;
+    img.rgba = px;
+    tiu_buf_init(&png);
+    if (tiu_img_png_encode(&img, &png) != TIU_OK) exit(1);
+
+    work(path, sizeof path, name);
+    f = fopen(path, "wb");
+    if (!f) exit(1);
+    fwrite(png.data, 1, png.len, f);
+    fclose(f);
+    tiu_buf_free(&png);
+    free(px);
+}
+
+static void test_images_and_lua_res(void) {
+    char p1[WORK_CAP], p2[WORK_CAP], lua[WORK_CAP], out[WORK_CAP], txt[WORK_CAP];
+    tiu_buf raw;
+    tiu_zip z;
+    tiu_img_inventory inv;
+    char *prob;
+
+    work(p1, sizeof p1, "pic1.png");
+    work(p2, sizeof p2, "pic2.png");
+    work(lua, sizeof lua, "app.lua");
+    work(txt, sizeof txt, "plain.txt");
+    work(out, sizeof out, "img.tns");
+    put_png("pic1.png", 3, 2, 0xFF0000FFu);
+    put_png("pic2.png", 2, 4, 0x00FF00FFu);
+    put_str("app.lua", "function on.paint(gc) end\n");
+    put_str("plain.txt", "hi");
+
+    /* Single PNG -> viewer .tns with page0.bmp + _RES. */
+    {
+        char *a[] = { p1, (char *)"-o", out, (char *)"-f" };
+        CHECK(tiu_cmd_tns_new(4, a) == TIU_OK);
+    }
+    if (open_doc(out, &raw, &z)) {
+        CHECK(z.count == 3);
+        EQ(z.entries[2].name, "page0.bmp");
+        CHECK(z.entries[2].method == 8);
+        prob = entry_text(&z, "Problem1.xml");
+        CHECK(prob != NULL);
+        if (prob) {
+            CHECK(strstr(prob, "<sc:iname>page0.bmp</sc:iname>") != NULL);
+            CHECK(strstr(prob, "AACAAJpage0.bmpAADimg</sc:mde>") != NULL);
+            CHECK(strstr(prob, "_R.IMG.img") != NULL);
+            free(prob);
+        }
+        CHECK(tiu_img_scan_container(&z, &inv) == TIU_OK);
+        CHECK(inv.ok == 1 && inv.members[0].width == 3 && inv.members[0].height == 2);
+        tiu_img_inventory_free(&inv);
+        tiu_zip_close(&z);
+        tiu_buf_free(&raw);
+    } else {
+        CHECK(0);
+    }
+
+    /* Multiple PNGs -> page0.bmp, page1.bmp. */
+    {
+        char *a[] = { p1, p2, (char *)"-o", out, (char *)"-f" };
+        CHECK(tiu_cmd_tns_new(5, a) == TIU_OK);
+    }
+    if (open_doc(out, &raw, &z)) {
+        CHECK(z.count == 4);
+        EQ(z.entries[2].name, "page0.bmp");
+        EQ(z.entries[3].name, "page1.bmp");
+        CHECK(tiu_img_scan_container(&z, &inv) == TIU_OK);
+        CHECK(inv.ok == 2 && inv.members[1].width == 2 && inv.members[1].height == 4);
+        tiu_img_inventory_free(&inv);
+        tiu_zip_close(&z);
+        tiu_buf_free(&raw);
+    } else {
+        CHECK(0);
+    }
+
+    /* Lua with --res PATH and --res VAR=PATH. */
+    {
+        char bg[WORK_CAP + 8];
+        char *a[] = { lua, (char *)"--res", p1, (char *)"--res", bg, (char *)"-o", out, (char *)"-f" };
+        snprintf(bg, sizeof bg, "bg=%s", p2);
+        CHECK(tiu_cmd_tns_new(8, a) == TIU_OK);
+    }
+    if (open_doc(out, &raw, &z)) {
+        CHECK(z.count == 4);
+        EQ(z.entries[2].name, "pic1.bmp");
+        EQ(z.entries[3].name, "bg.bmp");
+        prob = entry_text(&z, "Problem1.xml");
+        CHECK(prob != NULL);
+        if (prob) {
+            CHECK(strstr(prob, "<sc:iname>pic1.bmp</sc:iname><sc:iname>bg.bmp</sc:iname>") != NULL);
+            CHECK(strstr(prob, "AACAAIpic1.bmpAAEpic1AAGbg.bmpAACbg</sc:mde>") != NULL);
+            free(prob);
+        }
+        tiu_zip_close(&z);
+        tiu_buf_free(&raw);
+    } else {
+        CHECK(0);
+    }
+
+    /* Reject --res with non-lua and reject duplicate/invalid var names. */
+    {
+        char bad_var[WORK_CAP + 8];
+        char *a_nonlua[] = { txt, (char *)"--res", p1, (char *)"-o", out, (char *)"-f" };
+        char *a_badvar[] = { lua, (char *)"--res", bad_var, (char *)"-o", out, (char *)"-f" };
+        char *a_dup[] = { lua, (char *)"--res", p1, (char *)"--res", p1, (char *)"-o", out, (char *)"-f" };
+        snprintf(bad_var, sizeof bad_var, "1bad=%s", p1);
+        CHECK(tiu_cmd_tns_new(6, a_nonlua) == TIU_E_USAGE);
+        CHECK(tiu_cmd_tns_new(6, a_badvar) == TIU_E_USAGE);
+        CHECK(tiu_cmd_tns_new(8, a_dup) == TIU_E_USAGE);
+    }
+}
+
 int main(void) {
     setup();
     test_shapes();
@@ -630,6 +754,7 @@ int main(void) {
     test_contract();
     test_lua();
     test_python();
+    test_images_and_lua_res();
 
     if (failures) {
         printf("test_tns_new: %d failures in %d checks\n", failures, checks);

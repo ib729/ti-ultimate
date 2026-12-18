@@ -596,6 +596,41 @@ static int png_decode(const void *data, size_t len, tiu_img *out) {
 
 /* ---- the verbs ---- */
 
+int tiu_img_read_to_tibmp(const char *path, tiu_buf *bmp_out,
+                          uint32_t *w_out, uint32_t *h_out) {
+    tiu_buf raw;
+    tiu_img img;
+    int rc;
+
+    tiu_buf_init(&raw);
+    memset(&img, 0, sizeof img);
+    rc = tiu_img_read_limited(path, TIU_IMG_MAX_STANDALONE, &raw);
+    if (rc != TIU_OK) goto done;
+
+    if (tiu_img_png_probe(raw.data, raw.len)) {
+        rc = png_decode(raw.data, raw.len, &img);
+        if (rc == TIU_OK) rc = tiu_img_bmp_encode(&img, bmp_out);
+    } else if (tiu_img_bmp_probe(raw.data, raw.len)) {
+        rc = tiu_img_bmp_decode(raw.data, raw.len, &img);
+        if (rc == TIU_OK) {
+            tiu_buf_reset(bmp_out);
+            rc = tiu_buf_append(bmp_out, raw.data, raw.len);
+        }
+    } else {
+        tiu_error_set(TIU_E_FORMAT, "%s: expected a PNG or TI BMP image", path);
+        rc = TIU_E_FORMAT;
+    }
+    if (rc == TIU_OK) {
+        if (w_out) *w_out = img.width;
+        if (h_out) *h_out = img.height;
+    }
+
+done:
+    tiu_img_free(&img);
+    tiu_buf_free(&raw);
+    return rc;
+}
+
 int tiu_cmd_img_add(int argc, char **argv) {
     imgw_args a;
     char member[TIU_ZIP_NAME];
