@@ -450,6 +450,176 @@ static void test_contract(void) {
         tiu_g.dry_run = false;
         CHECK(access(dry, F_OK) != 0);
     }
+
+    /* Unknown --type and missing --type value. */
+    {
+        char *a1[] = { in, (char *)"-o", dry, (char *)"--type", (char *)"bogus" };
+        char *a2[] = { in, (char *)"-o", dry, (char *)"--type" };
+        CHECK(tiu_cmd_tns_new(5, a1) == TIU_E_USAGE);
+        CHECK(tiu_cmd_tns_new(4, a2) == TIU_E_USAGE);
+    }
+}
+
+/* Reassemble CDATA sections inside <sc:script ...>...</sc:script>. */
+static char *extract_lua_script(const char *prob) {
+    const char *p = strstr(prob, "<sc:script ");
+    const char *end;
+    tiu_buf out;
+    char *s;
+
+    if (p == NULL) return NULL;
+    p = strchr(p, '>');
+    if (p == NULL) return NULL;
+    p++;
+    end = strstr(p, "</sc:script>");
+    if (end == NULL) return NULL;
+
+    tiu_buf_init(&out);
+    while (p < end) {
+        if ((size_t)(end - p) >= 9 && memcmp(p, "<![CDATA[", 9) == 0) {
+            const char *close = strstr(p + 9, "]]>");
+            if (close == NULL || close >= end) break;
+            tiu_buf_append(&out, p + 9, (size_t)(close - (p + 9)));
+            p = close + 3;
+        } else {
+            tiu_buf_append(&out, p, 1);
+            p++;
+        }
+    }
+    s = zdup(&out);
+    tiu_buf_free(&out);
+    return s;
+}
+
+static void test_lua(void) {
+    static const char lua_src[] =
+        "function on.paint(gc)\n"
+        "  local s = \"a < b & c > d ]]>\xC3\xA9\"\n"
+        "  gc:drawString(s, 10, 10)\n"
+        "end\n";
+    char in[WORK_CAP], txt[WORK_CAP], out[WORK_CAP], nul[WORK_CAP];
+    tiu_buf raw;
+    tiu_zip z;
+    char *prob, *got;
+
+    work(in, sizeof in, "script.lua");
+    work(txt, sizeof txt, "script.txt");
+    work(out, sizeof out, "lua.tns");
+    work(nul, sizeof nul, "nul.lua");
+    put_str("script.lua", lua_src);
+    put_str("script.txt", lua_src);
+
+    /* Extension auto-detection (.lua). */
+    {
+        char *a[] = { in, (char *)"-o", out, (char *)"-f" };
+        CHECK(tiu_cmd_tns_new(4, a) == TIU_OK);
+    }
+    if (open_doc(out, &raw, &z)) {
+        CHECK(z.count == 2);
+        EQ(z.entries[0].name, "Document.xml");
+        EQ(z.entries[1].name, "Problem1.xml");
+        prob = entry_text(&z, "Problem1.xml");
+        CHECK(prob != NULL);
+        if (prob) {
+            CHECK(strstr(prob, "type=\"TI.ScriptApp\"") != NULL);
+            CHECK(strstr(prob, "pbname=\"Lua\"") != NULL);
+            CHECK(strstr(prob, "<sc:guid>") != NULL);
+            got = extract_lua_script(prob);
+            EQ(got, lua_src);
+            free(got);
+            free(prob);
+        }
+        tiu_zip_close(&z);
+        tiu_buf_free(&raw);
+    } else {
+        CHECK(0);
+    }
+
+    /* --type=lua overrides .txt extension; extra positional fails. */
+    {
+        char *a[] = { txt, (char *)"-o", out, (char *)"--type=lua", (char *)"-f" };
+        char *bad[] = { in, txt, (char *)"-o", out, (char *)"-f" };
+        CHECK(tiu_cmd_tns_new(5, a) == TIU_OK);
+        CHECK(tiu_cmd_tns_new(5, bad) == TIU_E_USAGE);
+    }
+
+    /* NUL byte in Lua source is rejected cleanly. */
+    {
+        FILE *f = fopen(nul, "wb");
+        char *a[] = { nul, (char *)"-o", out, (char *)"-f" };
+        if (f) {
+            fwrite("x\0y", 1, 3, f);
+            fclose(f);
+        }
+        CHECK(tiu_cmd_tns_new(4, a) != TIU_OK);
+    }
+}
+
+static void test_python(void) {
+    static const char py_main[] = "import helper\nprint(helper.msg())\n";
+    static const char py_help[] = "def msg():\n    return 'hi & <ok>'\n";
+    char p1[WORK_CAP], p2[WORK_CAP], sub[WORK_CAP], dup[WORK_CAP], out[WORK_CAP];
+    tiu_buf raw;
+    tiu_zip z;
+    char *prob, *g1, *g2;
+
+    work(p1, sizeof p1, "main.py");
+    work(sub, sizeof sub, "sub");
+    mkdir(sub, 0755);
+    work(p2, sizeof p2, "sub/helper.py");
+    work(dup, sizeof dup, "sub/main.py");
+    work(out, sizeof out, "py.tns");
+    put_str("main.py", py_main);
+    {
+        FILE *f = fopen(p2, "wb");
+        if (f) { fwrite(py_help, 1, strlen(py_help), f); fclose(f); }
+        f = fopen(dup, "wb");
+        if (f) { fwrite(py_main, 1, strlen(py_main), f); fclose(f); }
+    }
+
+    /* Multiple .py files: first becomes primary in Problem1.xml. */
+    {
+        char *a[] = { p1, p2, (char *)"-o", out, (char *)"-f" };
+        CHECK(tiu_cmd_tns_new(5, a) == TIU_OK);
+    }
+    if (open_doc(out, &raw, &z)) {
+        CHECK(z.count == 4);
+        EQ(z.entries[0].name, "Document.xml");
+        EQ(z.entries[1].name, "Problem1.xml");
+        EQ(z.entries[2].name, "main.py");
+        EQ(z.entries[3].name, "helper.py");
+        CHECK(z.entries[2].method == 8);
+        CHECK(z.entries[3].method == 8);
+        prob = entry_text(&z, "Problem1.xml");
+        CHECK(prob != NULL);
+        if (prob) {
+            CHECK(strstr(prob, "type=\"TI.PythonEditor\"") != NULL);
+            CHECK(strstr(prob, "<py:name>main.py</py:name>") != NULL);
+            CHECK(strstr(prob, "<py:dirf>-10000000</py:dirf>") != NULL);
+            free(prob);
+        }
+        g1 = entry_text(&z, "main.py");
+        g2 = entry_text(&z, "helper.py");
+        EQ(g1, py_main);
+        EQ(g2, py_help);
+        free(g1);
+        free(g2);
+        tiu_zip_close(&z);
+        tiu_buf_free(&raw);
+    } else {
+        CHECK(0);
+    }
+
+    /* Duplicate basename and reserved XML basename are refused. */
+    {
+        char docxml[WORK_CAP];
+        char *a_dup[] = { p1, dup, (char *)"-o", out, (char *)"-f" };
+        char *a_res[] = { docxml, (char *)"--type", (char *)"py", (char *)"-o", out, (char *)"-f" };
+        work(docxml, sizeof docxml, "Document.xml");
+        put_str("Document.xml", "x");
+        CHECK(tiu_cmd_tns_new(5, a_dup) == TIU_E_USAGE);
+        CHECK(tiu_cmd_tns_new(6, a_res) == TIU_E_USAGE);
+    }
 }
 
 int main(void) {
@@ -458,6 +628,8 @@ int main(void) {
     test_text();
     test_utf8_length();
     test_contract();
+    test_lua();
+    test_python();
 
     if (failures) {
         printf("test_tns_new: %d failures in %d checks\n", failures, checks);

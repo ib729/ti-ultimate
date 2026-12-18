@@ -1,21 +1,16 @@
-/* ti tns new -- a Notes document from a plain text file.
+/* ti tns new -- create a .tns document from text, Lua, or Python sources.
  *
  * A .tns is not a text format. Document.xml and Problem1.xml are TIXC token
- * streams inside a ZIP-shaped container, and the text itself lives in a
- * TI.Notepad widget whose np:fmtxt holds an XML-escaped r2dtotree: one 1para
- * per line, one 1word leaf per line, and a cursor closing the last one.
+ * streams inside a ZIP-shaped container:
+ *   - text: a TI.Notepad widget whose np:fmtxt holds an XML-escaped r2dtotree
+ *     (one 1para per line, one 1word leaf per line, cursor closing the last).
+ *   - lua: a TI.ScriptApp widget holding the script in a CDATA section.
+ *   - py: a TI.PythonEditor widget naming the primary script, paired with each
+ *     .py source stored as a method-8 deflated entry in the container.
  *
- * Both shapes are copied from documents TI wrote rather than invented.
- * Document.xml is the header tns-tool-wasm/convert/plantilla.tns carries
- * (product 28, platform 2, the full settings block, nps 1); the notepad card is
- * the one that project's editor emits (mFlags 1024, value 3, a formatManager
- * holding the 11 pt TI-Nspire Sans default). Only properties TI cannot know are
- * ours: the problem name and today's date.
- *
- * The text is escaped twice because it is read twice: once as character data
- * inside the r2dtotree, once inside Problem1.xml. Both entries leave through
- * the same method-13 path as "ti tns create", so this writes exactly the kind
- * of container the rest of the tool reads back.
+ * Document.xml matches the header tns-tool-wasm/convert/plantilla.tns carries
+ * (product 28, platform 2, the full settings block, nps 1), with today's date.
+ * All XML entries leave through the same method-13 path as "ti tns create".
  */
 #include "cli.h"
 #include "common/alloc.h"
@@ -39,9 +34,23 @@
 /* Defined in cmd_info.c; the tns group owns no header in this task. */
 int tiu_tns_cmd_json_flush(tiu_json *j);
 
+enum tns_new_kind {
+    TNS_NEW_AUTO = 0,
+    TNS_NEW_TEXT,
+    TNS_NEW_LUA,
+    TNS_NEW_PY
+};
+
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns new TEXT -o FILE.tns [-f]\n");
-    fprintf(stderr, "\nTEXT is a plain text file; one line becomes one Notes paragraph.\n");
+    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns [--type text|lua|py] [-f]\n");
+    fprintf(stderr, "\nCreate a .tns document from plain text, Lua (.lua), or Python (.py).\n");
+    fprintf(stderr, "With no --type, the input extension decides (.lua, .py, else text).\n");
+}
+
+static bool ends_with_ci(const char *s, const char *tail) {
+    size_t n = strlen(s), m = strlen(tail);
+
+    return n >= m && tiu_stricmp(s + n - m, tail) == 0;
 }
 
 /* The document header, split where the date goes. Carried over from a
@@ -182,17 +191,235 @@ static int guard_destination(const char *out_path, bool force) {
     return TIU_OK;
 }
 
+static int parse_new_kind(const char *s, enum tns_new_kind *out) {
+    if (tiu_stricmp(s, "text") == 0) *out = TNS_NEW_TEXT;
+    else if (tiu_stricmp(s, "lua") == 0) *out = TNS_NEW_LUA;
+    else if (tiu_stricmp(s, "py") == 0 || tiu_stricmp(s, "python") == 0) *out = TNS_NEW_PY;
+    else {
+        tiu_error_set(TIU_E_USAGE, "unknown type %s (expected text, lua, py)", s);
+        return TIU_E_USAGE;
+    }
+    return TIU_OK;
+}
+
+/* 32 uppercase hex digits for sc:guid. Falls back to clock+pid if urandom is
+   unavailable in a stripped container. */
+static void fill_guid_hex(char out[33]) {
+    static const char hex[] = "0123456789ABCDEF";
+    static uint32_t seq;
+    uint8_t raw[16];
+    FILE *f = fopen("/dev/urandom", "rb");
+    size_t got = 0;
+
+    if (f != NULL) {
+        got = fread(raw, 1, sizeof raw, f);
+        fclose(f);
+    }
+    if (got < sizeof raw) {
+        uint64_t seed = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 16) ^ ++seq;
+        for (size_t i = 0; i < sizeof raw; i++) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            raw[i] = (uint8_t)(seed >> 56);
+        }
+    }
+    for (size_t i = 0; i < sizeof raw; i++) {
+        out[2 * i] = hex[raw[i] >> 4];
+        out[2 * i + 1] = hex[raw[i] & 0x0Fu];
+    }
+    out[32] = '\0';
+}
+
+/* Wrap script source in CDATA, splitting any "]]>" so the section never closes
+   early. TIXC passes CDATA verbatim, so NUL bytes are rejected up front. */
+static int append_cdata(tiu_buf *b, const uint8_t *s, size_t n) {
+    static const char open[] = "<![CDATA[";
+    static const char split[] = "]]]]><![CDATA[>";
+    static const char close[] = "]]>";
+    size_t i, run = 0;
+    int rc;
+
+    for (i = 0; i < n; i++) {
+        if (s[i] == '\0') {
+            tiu_error_set(TIU_E_FORMAT, "source contains a NUL byte");
+            return TIU_E_FORMAT;
+        }
+    }
+    rc = tiu_buf_append(b, open, sizeof open - 1);
+    if (rc != TIU_OK) return rc;
+    for (i = 0; i + 2 < n; i++) {
+        if (s[i] == ']' && s[i + 1] == ']' && s[i + 2] == '>') {
+            if (i > run) {
+                rc = tiu_buf_append(b, s + run, i - run);
+                if (rc != TIU_OK) return rc;
+            }
+            rc = tiu_buf_append(b, split, sizeof split - 1);
+            if (rc != TIU_OK) return rc;
+            i += 2;
+            run = i + 1;
+        }
+    }
+    if (n > run) {
+        rc = tiu_buf_append(b, s + run, n - run);
+        if (rc != TIU_OK) return rc;
+    }
+    return tiu_buf_append(b, close, sizeof close - 1);
+}
+
+static int build_document_xml(tiu_buf *doc) {
+    time_t now = time(NULL);
+    struct tm today;
+    int rc;
+
+    if (localtime_r(&now, &today) == NULL) memset(&today, 0, sizeof today);
+    rc = tiu_buf_append(doc, k_doc_head, sizeof k_doc_head - 1);
+    if (rc == TIU_OK) {
+        rc = tiu_buf_appendf(doc, "%d-%d-%d", today.tm_year + 1900,
+                             today.tm_mon + 1, today.tm_mday);
+    }
+    if (rc == TIU_OK) rc = tiu_buf_append(doc, k_doc_tail, sizeof k_doc_tail - 1);
+    return rc;
+}
+
+static int build_text_prob(const char *in_path, tiu_buf *prob, size_t *lines) {
+    tiu_buf text, rich;
+    int rc;
+
+    tiu_buf_init(&text);
+    tiu_buf_init(&rich);
+    rc = tiu_buf_read_file(in_path, &text);
+    if (rc == TIU_OK) rc = tiu_buf_append(&rich, k_rich_head, sizeof k_rich_head - 1);
+    if (rc == TIU_OK) rc = append_paragraphs(&rich, text.data, text.len, lines);
+    if (rc == TIU_OK) rc = tiu_buf_append(&rich, k_rich_tail, sizeof k_rich_tail - 1);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, k_prob_head, sizeof k_prob_head - 1);
+    if (rc == TIU_OK) rc = append_escaped(prob, (const char *)rich.data, rich.len);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, k_prob_tail, sizeof k_prob_tail - 1);
+    tiu_buf_free(&text);
+    tiu_buf_free(&rich);
+    return rc;
+}
+
+static int build_lua_prob(const char *in_path, tiu_buf *prob) {
+    static const char head[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" "
+        "ver=\"1.0\" pbname=\"Lua\"><sym></sym><card clay=\"0\" h1=\"10000\" "
+        "h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard>"
+        "<flag>0</flag><wdgt xmlns:sc=\"urn:TI.ScriptApp\" type=\"TI.ScriptApp\" "
+        "ver=\"1.0\"><sc:mFlags>1024</sc:mFlags><sc:value>0</sc:value>"
+        "<sc:cry>0</sc:cry><sc:legal>none</sc:legal><sc:schk>false</sc:schk>"
+        "<sc:guid>";
+    static const char mid[] = "</sc:guid><sc:script version=\"512\" id=\"0\">";
+    static const char tail[] = "</sc:script></wdgt></card></prob>";
+    tiu_buf src;
+    char guid[33];
+    int rc;
+
+    tiu_buf_init(&src);
+    rc = tiu_buf_read_file(in_path, &src);
+    fill_guid_hex(guid);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, head, sizeof head - 1);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, guid, 32);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, mid, sizeof mid - 1);
+    if (rc == TIU_OK) rc = append_cdata(prob, src.data, src.len);
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, tail, sizeof tail - 1);
+    tiu_buf_free(&src);
+    return rc;
+}
+
+static int build_py_prob(const char *primary_name, tiu_buf *prob) {
+    static const char head[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" "
+        "ver=\"1.0\" pbname=\"Python\"><sym></sym><card clay=\"0\" h1=\"10000\" "
+        "h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard>"
+        "<flag>0</flag><wdgt xmlns:py=\"urn:TI.PythonEditor\" type=\"TI.PythonEditor\" "
+        "ver=\"1.0\"><py:data><py:name>";
+    static const char tail[] =
+        "</py:name><py:dirf>-10000000</py:dirf></py:data>"
+        "<py:mFlags>1024</py:mFlags><py:value>10</py:value></wdgt></card></prob>";
+    int rc;
+
+    rc = tiu_buf_append(prob, head, sizeof head - 1);
+    if (rc == TIU_OK) rc = append_escaped(prob, primary_name, strlen(primary_name));
+    if (rc == TIU_OK) rc = tiu_buf_append(prob, tail, sizeof tail - 1);
+    return rc;
+}
+
+static int add_py_entries(const char *const *inputs, size_t ninputs, uint16_t dos_time,
+                          uint16_t dos_date, tiu_zip_item *items, tiu_buf *bufs,
+                          char *primary_name, size_t primary_cap) {
+    size_t k;
+
+    for (k = 0; k < ninputs; k++) {
+        const char *name = strcmp(inputs[k], "-") == 0 ? "main.py" : tiu_basename(inputs[k]);
+        tiu_buf plain;
+        int rc;
+
+        if (name[0] == '\0' || strlen(name) > 240) {
+            tiu_error_set(TIU_E_USAGE, "%s: python entry name must be 1..240 bytes", inputs[k]);
+            return TIU_E_USAGE;
+        }
+        if (tiu_stricmp(name, "Document.xml") == 0 || tiu_stricmp(name, "Problem1.xml") == 0) {
+            tiu_error_set(TIU_E_USAGE, "%s: %s collides with a container XML entry",
+                          inputs[k], name);
+            return TIU_E_USAGE;
+        }
+        for (size_t j = 0; j < k; j++) {
+            if (tiu_stricmp(items[j].name, name) == 0) {
+                tiu_error_set(TIU_E_USAGE, "%s is given twice", name);
+                return TIU_E_USAGE;
+            }
+        }
+        if (k == 0) snprintf(primary_name, primary_cap, "%s", name);
+
+        tiu_buf_init(&plain);
+        rc = tiu_buf_read_file(inputs[k], &plain);
+        if (rc == TIU_OK && plain.len > 0xFFFFFFFFu) {
+            tiu_error_set(TIU_E_FORMAT, "%s is too large for a ZIP entry", inputs[k]);
+            rc = TIU_E_FORMAT;
+        }
+        if (rc == TIU_OK) rc = tiu_deflate(plain.data, plain.len, 9, &bufs[k]);
+        if (rc == TIU_OK) {
+            snprintf(items[k].name, sizeof items[k].name, "%s", name);
+            items[k].method = 8;
+            items[k].dos_time = dos_time;
+            items[k].dos_date = dos_date;
+            items[k].crc32 = tiu_crc32(plain.data, plain.len);
+            items[k].usize = (uint32_t)plain.len;
+            items[k].data = bufs[k].data;
+            items[k].size = bufs[k].len;
+        }
+        tiu_buf_free(&plain);
+        if (rc != TIU_OK) return rc;
+    }
+    return TIU_OK;
+}
+
+static void init_xml_item(tiu_zip_item *it, const char *name, uint16_t dos_time,
+                          uint16_t dos_date, const tiu_buf *plain, const tiu_buf *payload) {
+    snprintf(it->name, sizeof it->name, "%s", name);
+    it->method = 13;
+    it->dos_time = dos_time;
+    it->dos_date = dos_date;
+    it->crc32 = tiu_crc32(plain->data, plain->len);
+    it->usize = (uint32_t)plain->len;
+    it->data = payload->data;
+    it->size = payload->len;
+}
+
 int tiu_cmd_tns_new(int argc, char **argv) {
-    const char *in_path = NULL, *out_path = NULL;
+    const char **inputs = NULL;
+    const char *out_path = NULL;
+    enum tns_new_kind kind = TNS_NEW_AUTO;
     bool force = false, opts = true;
-    tiu_buf text, rich, prob, doc, pdoc, pprob, out;
-    tiu_zip_item items[2];
+    tiu_buf prob, doc, pdoc, pprob, out;
+    tiu_buf *extra_bufs = NULL;
+    tiu_zip_item *items = NULL;
     tiu_m13_header hdoc, hprob;
     uint16_t dos_time = 0, dos_date = 0;
-    size_t lines = 0;
-    time_t now;
-    struct tm today;
-    int i, rc, npos = 0;
+    size_t ninputs = 0, nextra = 0, lines = 0, k;
+    int i, rc = TIU_OK;
+
+    inputs = tiu_zalloc(((size_t)argc + 1) * sizeof *inputs);
+    if (inputs == NULL) return TIU_E_IO;
 
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
@@ -209,6 +436,7 @@ int tiu_cmd_tns_new(int argc, char **argv) {
                 if (++i >= argc) {
                     tiu_error_set(TIU_E_USAGE, "-o needs a file name");
                     usage();
+                    tiu_free(inputs);
                     return TIU_E_USAGE;
                 }
                 out_path = argv[i];
@@ -218,57 +446,85 @@ int tiu_cmd_tns_new(int argc, char **argv) {
                 out_path = a + 9;
                 continue;
             }
+            if (!strcmp(a, "--type")) {
+                if (++i >= argc) {
+                    tiu_error_set(TIU_E_USAGE, "--type needs a kind");
+                    usage();
+                    tiu_free(inputs);
+                    return TIU_E_USAGE;
+                }
+                rc = parse_new_kind(argv[i], &kind);
+                if (rc != TIU_OK) { tiu_free(inputs); return rc; }
+                continue;
+            }
+            if (!strncmp(a, "--type=", 7)) {
+                rc = parse_new_kind(a + 7, &kind);
+                if (rc != TIU_OK) { tiu_free(inputs); return rc; }
+                continue;
+            }
             tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
             usage();
+            tiu_free(inputs);
             return TIU_E_USAGE;
         }
-        if (npos++) {
-            tiu_error_set(TIU_E_USAGE, "unexpected argument %s", a);
-            usage();
-            return TIU_E_USAGE;
-        }
-        in_path = a;
+        inputs[ninputs++] = a;
     }
-    if (!in_path || !out_path) {
+    if (ninputs == 0 || !out_path) {
         usage();
+        tiu_free(inputs);
+        return TIU_E_USAGE;
+    }
+    if (kind == TNS_NEW_AUTO) {
+        if (ends_with_ci(inputs[0], ".lua")) kind = TNS_NEW_LUA;
+        else if (ends_with_ci(inputs[0], ".py")) kind = TNS_NEW_PY;
+        else kind = TNS_NEW_TEXT;
+    }
+    if (kind != TNS_NEW_PY && ninputs > 1) {
+        tiu_error_set(TIU_E_USAGE, "unexpected argument %s", inputs[1]);
+        usage();
+        tiu_free(inputs);
         return TIU_E_USAGE;
     }
     if (!out_path[0] || !strcmp(out_path, "-")) {
         tiu_error_set(TIU_E_USAGE, "-o needs a file: a document container is binary");
+        tiu_free(inputs);
         return TIU_E_USAGE;
     }
     rc = guard_destination(out_path, force);
-    if (rc != TIU_OK) return rc;
+    if (rc != TIU_OK) {
+        tiu_free(inputs);
+        return rc;
+    }
 
-    tiu_buf_init(&text);
-    tiu_buf_init(&rich);
     tiu_buf_init(&prob);
     tiu_buf_init(&doc);
     tiu_buf_init(&pdoc);
     tiu_buf_init(&pprob);
     tiu_buf_init(&out);
+    tiu_zip_now(&dos_time, &dos_date);
 
-    rc = tiu_buf_read_file(in_path, &text);
-    if (rc != TIU_OK) goto done;
-
-    rc = tiu_buf_append(&rich, k_rich_head, sizeof k_rich_head - 1);
-    if (rc == TIU_OK) rc = append_paragraphs(&rich, text.data, text.len, &lines);
-    if (rc == TIU_OK) rc = tiu_buf_append(&rich, k_rich_tail, sizeof k_rich_tail - 1);
-    if (rc != TIU_OK) goto done;
-
-    rc = tiu_buf_append(&prob, k_prob_head, sizeof k_prob_head - 1);
-    if (rc == TIU_OK) rc = append_escaped(&prob, (const char *)rich.data, rich.len);
-    if (rc == TIU_OK) rc = tiu_buf_append(&prob, k_prob_tail, sizeof k_prob_tail - 1);
-    if (rc != TIU_OK) goto done;
-
-    now = time(NULL);
-    if (localtime_r(&now, &today) == NULL) memset(&today, 0, sizeof today);
-    rc = tiu_buf_append(&doc, k_doc_head, sizeof k_doc_head - 1);
-    if (rc == TIU_OK) {
-        rc = tiu_buf_appendf(&doc, "%d-%d-%d", today.tm_year + 1900,
-                             today.tm_mon + 1, today.tm_mday);
+    nextra = (kind == TNS_NEW_PY) ? ninputs : 0;
+    items = tiu_zalloc((2 + nextra) * sizeof *items);
+    if (nextra > 0) extra_bufs = tiu_zalloc(nextra * sizeof *extra_bufs);
+    if (items == NULL || (nextra > 0 && extra_bufs == NULL)) {
+        rc = TIU_E_IO;
+        goto done;
     }
-    if (rc == TIU_OK) rc = tiu_buf_append(&doc, k_doc_tail, sizeof k_doc_tail - 1);
+
+    if (kind == TNS_NEW_TEXT) {
+        rc = build_text_prob(inputs[0], &prob, &lines);
+    } else if (kind == TNS_NEW_LUA) {
+        rc = build_lua_prob(inputs[0], &prob);
+    } else {
+        char primary[256];
+        primary[0] = '\0';
+        rc = add_py_entries(inputs, ninputs, dos_time, dos_date,
+                            items + 2, extra_bufs, primary, sizeof primary);
+        if (rc == TIU_OK) rc = build_py_prob(primary, &prob);
+    }
+    if (rc != TIU_OK) goto done;
+
+    rc = build_document_xml(&doc);
     if (rc != TIU_OK) goto done;
 
     rc = tiu_m13_default_header(&hdoc, tiu_tns_new_seed());
@@ -281,42 +537,37 @@ int tiu_cmd_tns_new(int argc, char **argv) {
         /* The codec can only name the format; name the entry it refused. */
         char detail[TIU_ERRMSG];
         snprintf(detail, sizeof detail, "%s", tiu_error_str());
-        tiu_error_set(TIU_E_FORMAT, "%s: %s", in_path, detail);
+        tiu_error_set(TIU_E_FORMAT, "%s: %s", inputs[0], detail);
         goto done;
     }
 
-    tiu_zip_now(&dos_time, &dos_date);
-    memset(items, 0, sizeof items);
-    snprintf(items[0].name, sizeof items[0].name, "Document.xml");
-    items[0].method = 13;
-    items[0].dos_time = dos_time;
-    items[0].dos_date = dos_date;
-    items[0].crc32 = tiu_crc32(doc.data, doc.len);
-    items[0].usize = (uint32_t)doc.len;
-    items[0].data = pdoc.data;
-    items[0].size = pdoc.len;
-    snprintf(items[1].name, sizeof items[1].name, "Problem1.xml");
-    items[1].method = 13;
-    items[1].dos_time = dos_time;
-    items[1].dos_date = dos_date;
-    items[1].crc32 = tiu_crc32(prob.data, prob.len);
-    items[1].usize = (uint32_t)prob.len;
-    items[1].data = pprob.data;
-    items[1].size = pprob.len;
+    init_xml_item(&items[0], "Document.xml", dos_time, dos_date, &doc, &pdoc);
+    init_xml_item(&items[1], "Problem1.xml", dos_time, dos_date, &prob, &pprob);
 
-    rc = tiu_zip_write(items, 2, (uint16_t)TIU_TNS_VERSION_DEFAULT, &out);
+    rc = tiu_zip_write(items, 2 + nextra, (uint16_t)TIU_TNS_VERSION_DEFAULT, &out);
     if (rc != TIU_OK) goto done;
     rc = tiu_check_write(out_path);
     if (rc != TIU_OK) goto done;
     if (!tiu_g.dry_run) rc = tiu_write_atomic(out_path, out.data, out.len);
     if (rc != TIU_OK) goto done;
     if (!tiu_g.dry_run) {
-        tiu_progress("wrote %s (%zu lines, %zu bytes)", out_path, lines, out.len);
+        if (kind == TNS_NEW_TEXT) {
+            tiu_progress("wrote %s (%zu lines, %zu bytes)", out_path, lines, out.len);
+        } else if (kind == TNS_NEW_LUA) {
+            tiu_progress("wrote %s (lua, %zu bytes)", out_path, out.len);
+        } else {
+            tiu_progress("wrote %s (%zu python file(s), %zu bytes)",
+                         out_path, ninputs, out.len);
+        }
     }
 
 done:
-    tiu_buf_free(&text);
-    tiu_buf_free(&rich);
+    if (extra_bufs != NULL) {
+        for (k = 0; k < nextra; k++) tiu_buf_free(&extra_bufs[k]);
+    }
+    tiu_free(extra_bufs);
+    tiu_free(items);
+    tiu_free(inputs);
     tiu_buf_free(&prob);
     tiu_buf_free(&doc);
     tiu_buf_free(&pdoc);
@@ -356,10 +607,7 @@ typedef struct {
 /* Case-insensitive ".xml", the rule the container reader uses to decide that an
    entry is XML. */
 static bool xml_suffix(const char *name) {
-    static const char tail[] = ".xml";
-    size_t n = strlen(name), m = sizeof tail - 1;
-
-    return n >= m && tiu_stricmp(name + n - m, tail) == 0;
+    return ends_with_ci(name, ".xml");
 }
 
 /* "Problem" <digits> ".xml", N from 1, no leading zero. */

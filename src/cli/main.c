@@ -24,7 +24,7 @@ static const tiu_cmd k_cmds[] = {
     { "tns", "get",     "FILE ENTRY -o FILE","write one entry to stdout or a file", tiu_cmd_tns_get,     true },
     { "tns", "verify",  "FILE",              "check structure and checksums",       tiu_cmd_tns_verify,  true },
     { "tns", "repack",  "FILE -o FILE",      "rewrite a container without change",  tiu_cmd_tns_repack,  false },
-    { "tns", "new",     "TEXT -o FILE",      "write a notes document from text",    tiu_cmd_tns_new,     false },
+    { "tns", "new",     "INPUT... -o FILE",  "write a document from source",        tiu_cmd_tns_new,     false },
     { "doc", "decode",  "FILE -o FILE",      "expand compressed document XML",      tiu_cmd_doc_decode,  true },
     { "doc", "encode",  "FILE -o FILE",      "compress plain document XML",         tiu_cmd_doc_encode,  true },
     { "doc", "show",    "FILE",              "print the document tree",             tiu_cmd_doc_show,    false },
