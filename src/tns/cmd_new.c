@@ -24,6 +24,7 @@
 #include "tns/basic.h"
 #include "tns/container.h"
 #include "tns/decode.h"
+#include "tns/sheet.h"
 #include "tns/zipw.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,16 +43,17 @@ enum tns_new_kind {
     TNS_NEW_LUA,
     TNS_NEW_PY,
     TNS_NEW_BASIC,
-    TNS_NEW_IMG
+    TNS_NEW_IMG,
+    TNS_NEW_CSV
 };
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns [--type text|lua|py|basic|img] "
-                    "[--res [VAR=]IMG ...] [-f]\n");
+    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns "
+                    "[--type text|lua|py|basic|img|csv] [--res [VAR=]IMG ...] [-f]\n");
     fprintf(stderr, "\nCreate a .tns document from text, Lua (.lua), Python (.py), "
                     "TI-Basic (.tib),\n");
-    fprintf(stderr, "or PNG/TI-BMP images (.png, .bmp). With no --type, the input "
-                    "extension decides.\n");
+    fprintf(stderr, "CSV (.csv), or PNG/TI-BMP images (.png, .bmp). "
+                    "With no --type, the extension decides.\n");
 }
 
 static bool ends_with_ci(const char *s, const char *tail) {
@@ -205,8 +207,10 @@ static int parse_new_kind(const char *s, enum tns_new_kind *out) {
     else if (tiu_stricmp(s, "basic") == 0 || tiu_stricmp(s, "tib") == 0) *out = TNS_NEW_BASIC;
     else if (tiu_stricmp(s, "img") == 0 || tiu_stricmp(s, "png") == 0 ||
              tiu_stricmp(s, "image") == 0) *out = TNS_NEW_IMG;
+    else if (tiu_stricmp(s, "csv") == 0 || tiu_stricmp(s, "sheet") == 0) *out = TNS_NEW_CSV;
     else {
-        tiu_error_set(TIU_E_USAGE, "unknown type %s (expected text, lua, py, basic, img)", s);
+        tiu_error_set(TIU_E_USAGE,
+                      "unknown type %s (expected text, lua, py, basic, img, csv)", s);
         return TIU_E_USAGE;
     }
     return TIU_OK;
@@ -716,6 +720,7 @@ int tiu_cmd_tns_new(int argc, char **argv) {
         if (ends_with_ci(inputs[0], ".lua")) kind = TNS_NEW_LUA;
         else if (ends_with_ci(inputs[0], ".py")) kind = TNS_NEW_PY;
         else if (ends_with_ci(inputs[0], ".tib")) kind = TNS_NEW_BASIC;
+        else if (ends_with_ci(inputs[0], ".csv")) kind = TNS_NEW_CSV;
         else if (ends_with_ci(inputs[0], ".png") || ends_with_ci(inputs[0], ".bmp")) {
             kind = TNS_NEW_IMG;
         } else {
@@ -791,6 +796,12 @@ int tiu_cmd_tns_new(int argc, char **argv) {
         rc = tiu_buf_read_file(inputs[0], &src);
         if (rc == TIU_OK) rc = tiu_tns_build_basic_prob(inputs[0], src.data, src.len, &prob);
         tiu_buf_free(&src);
+    } else if (kind == TNS_NEW_CSV) {
+        tiu_buf src;
+        tiu_buf_init(&src);
+        rc = tiu_buf_read_file(inputs[0], &src);
+        if (rc == TIU_OK) rc = tiu_tns_build_sheet_prob(src.data, src.len, &prob);
+        tiu_buf_free(&src);
     } else {
         char primary[256];
         primary[0] = '\0';
@@ -836,6 +847,8 @@ int tiu_cmd_tns_new(int argc, char **argv) {
             tiu_progress("wrote %s (%zu image(s), %zu bytes)", out_path, nres, out.len);
         } else if (kind == TNS_NEW_BASIC) {
             tiu_progress("wrote %s (basic, %zu bytes)", out_path, out.len);
+        } else if (kind == TNS_NEW_CSV) {
+            tiu_progress("wrote %s (spreadsheet, %zu bytes)", out_path, out.len);
         } else {
             tiu_progress("wrote %s (%zu python file(s), %zu bytes)",
                          out_path, ninputs, out.len);
