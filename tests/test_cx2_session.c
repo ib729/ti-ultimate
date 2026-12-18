@@ -1,4 +1,4 @@
-/* The CX II bring-up end to end: one real tiu_session on a mock that reports
+/* The CX II bring-up end to end: one real ti_session on a mock that reports
  * 0xE022, with a scripted calculator on the other end of the wire.
  *
  * What it models is a conversation traced on a real CX II CAS (0451:e022):
@@ -155,7 +155,7 @@ typedef struct {
 } frame_expect;
 
 typedef struct {
-    tiu_link_hdr   hd;
+    ti_link_hdr   hd;
     const uint8_t *data;
     size_t         len;
 } wire_frame;
@@ -224,8 +224,8 @@ typedef struct {
 static void calc_navnet_at(calculator *c, uint8_t service, uint8_t src, uint8_t dest,
                            uint8_t req_ack, uint16_t seqno,
                            const void *payload, size_t n) {
-    uint8_t msg[TIU_NN_HDR + TIU_NN_MAX_PAYLOAD];
-    tiu_nn_hdr h;
+    uint8_t msg[TI_NN_HDR + TI_NN_MAX_PAYLOAD];
+    ti_nn_hdr h;
     size_t len;
 
     memset(&h, 0, sizeof h);
@@ -234,33 +234,33 @@ static void calc_navnet_at(calculator *c, uint8_t service, uint8_t src, uint8_t 
     h.dest = dest;
     h.req_ack = req_ack;
     h.seqno = seqno;
-    len = tiu_nn_encode(&h, payload, n, msg, sizeof msg);
+    len = ti_nn_encode(&h, payload, n, msg, sizeof msg);
     if (len == 0) {
         checks++;
         fails++;
         printf("FAIL: service 0x%02X message does not encode: %s\n",
-               (unsigned)service, tiu_error_str());
+               (unsigned)service, ti_error_str());
         return;
     }
-    if (tiu_mock_queue_response(msg, len) != TIU_OK) {
+    if (ti_mock_queue_response(msg, len) != TI_OK) {
         checks++;
         fails++;
         printf("FAIL: cannot queue a service 0x%02X message: %s\n",
-               (unsigned)service, tiu_error_str());
+               (unsigned)service, ti_error_str());
     }
 }
 
 /* A message the calculator addresses to the host, wanting no ack. */
 static void calc_navnet(calculator *c, uint8_t service, uint16_t seqno,
                         const void *payload, size_t n) {
-    calc_navnet_at(c, service, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST, 0, seqno, payload, n);
+    calc_navnet_at(c, service, TI_NN_ADDR_CALC, TI_NN_ADDR_HOST, 0, seqno, payload, n);
 }
 
 /* A discovery question, which the calculator broadcasts: source and destination
    are both 0xFF, so the ack the host sends copies those addresses swapped. */
 static void calc_discovery(calculator *c, uint8_t service, uint8_t req_ack,
                            uint16_t seqno, const void *payload, size_t n) {
-    calc_navnet_at(c, service, TIU_NN_ADDR_ALL, TIU_NN_ADDR_ALL, req_ack, seqno,
+    calc_navnet_at(c, service, TI_NN_ADDR_ALL, TI_NN_ADDR_ALL, req_ack, seqno,
                    payload, n);
 }
 
@@ -271,12 +271,12 @@ static void calc_discovery(calculator *c, uint8_t service, uint8_t req_ack,
 static void calc_frame(calculator *c, uint16_t src_addr, uint16_t dst_addr,
                        uint16_t src_sid, uint16_t dst_sid, uint8_t ack, uint8_t seq,
                        const void *data, size_t n) {
-    uint8_t frame[TIU_LINK_HDR + 4 + TIU_LINK_MAX_BIG];
-    tiu_link_hdr h;
+    uint8_t frame[TI_LINK_HDR + 4 + TI_LINK_MAX_BIG];
+    ti_link_hdr h;
     size_t len;
 
     memset(&h, 0, sizeof h);
-    h.magic = TIU_LINK_MAGIC;
+    h.magic = TI_LINK_MAGIC;
     h.src_addr = src_addr;
     h.src_sid = src_sid;
     h.dst_addr = dst_addr;
@@ -284,23 +284,23 @@ static void calc_frame(calculator *c, uint16_t src_addr, uint16_t dst_addr,
     h.ack = ack;
     h.seq = seq;
     h.data_size = (uint8_t)n;
-    h.data_checksum = tiu_link_data_checksum(data, n);
-    len = tiu_link_encode(&h, data, n, frame, sizeof frame);
+    h.data_checksum = ti_link_data_checksum(data, n);
+    len = ti_link_encode(&h, data, n, frame, sizeof frame);
     if (len == 0) {
         checks++;
         fails++;
-        printf("FAIL: cannot encode a %zu-byte calculator frame: %s\n", n, tiu_error_str());
+        printf("FAIL: cannot encode a %zu-byte calculator frame: %s\n", n, ti_error_str());
         return;
     }
     if (!c->tunnel) {
-        if (tiu_mock_queue_response(frame, len) != TIU_OK) {
+        if (ti_mock_queue_response(frame, len) != TI_OK) {
             checks++;
             fails++;
-            printf("FAIL: cannot queue a calculator frame: %s\n", tiu_error_str());
+            printf("FAIL: cannot queue a calculator frame: %s\n", ti_error_str());
         }
         return;
     }
-    calc_navnet(c, TIU_NN_SVC_STREAM, c->seq++, frame, len);
+    calc_navnet(c, TI_NN_SVC_STREAM, c->seq++, frame, len);
 }
 
 /* Acks the Stream message the host is about to send.  The host allocates one
@@ -312,7 +312,7 @@ static void calc_frame(calculator *c, uint16_t src_addr, uint16_t dst_addr,
  * instead of being followed; upgrade if the mock ever grows an interactive
  * read rather than a queue. */
 static void calc_ack_next(calculator *c) {
-    calc_navnet_at(c, TIU_NN_SVC_STREAM | TIU_NN_ACK, TIU_NN_ADDR_CALC, TIU_NN_ADDR_HOST,
+    calc_navnet_at(c, TI_NN_SVC_STREAM | TI_NN_ACK, TI_NN_ADDR_CALC, TI_NN_ADDR_HOST,
                    0, c->host_seq++, NULL, 0);
     c->acks++;
 }
@@ -326,14 +326,14 @@ static void calc_tunnel_up(calculator *c) {
     static const uint8_t zero = 0x00;
     static const uint8_t one = 0x01;
 
-    calc_discovery(c, TIU_NN_SVC_ADDR, 0, c->seq++, &zero, 1);
+    calc_discovery(c, TI_NN_SVC_ADDR, 0, c->seq++, &zero, 1);
     c->host_seq += 2;   /* the address answer goes out twice, on purpose */
 
     /* A question the host answers with 81 03, and which wants an ack first. */
-    calc_discovery(c, TIU_NN_SVC_UNKNOWN, 1, c->seq++, &one, 1);
+    calc_discovery(c, TI_NN_SVC_UNKNOWN, 1, c->seq++, &one, 1);
     c->host_seq += 1;   /* the answer, after the ack that echoed this number */
 
-    calc_discovery(c, TIU_NN_SVC_TIME, 0, c->seq++, &zero, 1);
+    calc_discovery(c, TI_NN_SVC_TIME, 0, c->seq++, &zero, 1);
     c->host_seq += 1;   /* and the time answer once */
 }
 
@@ -381,7 +381,7 @@ static calculator build_classic(void) {
 
     memset(&c, 0, sizeof c);
     c.tunnel = false;
-    tiu_wr16be(echo_sid, SID_ECHO);
+    ti_wr16be(echo_sid, SID_ECHO);
 
     calc_frame(&c, 0, 0, SID_ADDR, SID_ADDR, 0, 1, NULL, 0);
     calc_frame(&c, DEV_ADDR, HOST_ADDR, SID_DEV, SID_LOGIN, 0, 1,
@@ -403,20 +403,20 @@ static calculator build_classic(void) {
 /* ------------------------------------------------------------------ */
 
 /* A mock reset with its identity back at the default, and selected.  The
- * backend has to be selected because tiu_session_open only picks one itself
+ * backend has to be selected because ti_session_open only picks one itself
  * when nothing is selected yet. */
 static void use_mock(void) {
-    tiu_mock_reset();
-    if (tiu_transport_select("mock") != TIU_OK) {
+    ti_mock_reset();
+    if (ti_transport_select("mock") != TI_OK) {
         checks++;
         fails++;
-        printf("FAIL: cannot select the mock transport: %s\n", tiu_error_str());
+        printf("FAIL: cannot select the mock transport: %s\n", ti_error_str());
     }
 }
 
 /* One host message, read back out of the write log. */
 typedef struct {
-    tiu_nn_hdr     h;
+    ti_nn_hdr     h;
     const uint8_t *pl;
     size_t         plen;
 } wire_msg;
@@ -424,7 +424,7 @@ typedef struct {
 /* Decodes the write log as a run of NavNet messages and returns how many.  Any
  * byte that is not part of a message is reported here, which is also the check
  * that no raw Link frame ever reached the transport. */
-static size_t tunnel_msgs(const tiu_buf *log, wire_msg *v, size_t cap) {
+static size_t tunnel_msgs(const ti_buf *log, wire_msg *v, size_t cap) {
     size_t off = 0, n = 0;
 
     while (off < log->len) {
@@ -436,12 +436,12 @@ static size_t tunnel_msgs(const tiu_buf *log, wire_msg *v, size_t cap) {
             printf("FAIL: more than %zu messages on the wire\n", cap);
             return n;
         }
-        if (tiu_nn_decode(log->data + off, log->len - off, &v[n].h, &v[n].pl,
-                          &v[n].plen, &used) != TIU_OK || used == 0) {
+        if (ti_nn_decode(log->data + off, log->len - off, &v[n].h, &v[n].pl,
+                          &v[n].plen, &used) != TI_OK || used == 0) {
             checks++;
             fails++;
             printf("FAIL: the write log at offset %zu is not a NavNet message (%zu bytes "
-                   "left): %s\n", off, log->len - off, tiu_error_str());
+                   "left): %s\n", off, log->len - off, ti_error_str());
             printf("  from there:");
             dump(log->data + off, log->len - off);
             return n;
@@ -457,7 +457,7 @@ static int frame_of(const uint8_t *p, size_t n, wire_frame *f) {
     size_t dlen = 0;
 
     memset(f, 0, sizeof *f);
-    if (tiu_link_decode(p, n, &f->hd, &f->data, &dlen) != TIU_OK) return 0;
+    if (ti_link_decode(p, n, &f->hd, &f->data, &dlen) != TI_OK) return 0;
     f->len = dlen;
     return 1;
 }
@@ -465,12 +465,12 @@ static int frame_of(const uint8_t *p, size_t n, wire_frame *f) {
 /* Walks the write log as raw Link frames.  Returns 0 at the end of the log and
  * at the first byte that does not start a frame, so the caller can insist on
  * full coverage. */
-static int link_next(const tiu_buf *log, size_t *off, wire_frame *f) {
+static int link_next(const ti_buf *log, size_t *off, wire_frame *f) {
     size_t size;
 
     if (*off >= log->len) return 0;
     if (!frame_of(log->data + *off, log->len - *off, f)) return 0;
-    size = tiu_link_frame_size(f->len);
+    size = ti_link_frame_size(f->len);
     if (size == 0 || *off + size > log->len) return 0;
     *off += size;
     return 1;
@@ -481,33 +481,33 @@ static int link_next(const tiu_buf *log, size_t *off, wire_frame *f) {
 
 static void test_cx2_session(void) {
     calculator c;
-    tiu_session *s = NULL;
-    const tiu_buf *log;
+    ti_session *s = NULL;
+    const ti_buf *log;
     wire_msg v[MSG_MAX];
     size_t n, i, streamed = 0, acked = 0, expect_seq = 4;
 
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     c = build_cx2(true);
 
     /* The assertion this file exists for: with the mock reporting 0xE022 the
      * session has to bring the tunnel up and then finish the classic handshake
      * inside it.  A failure here names the step from the session's own error. */
-    if (tiu_session_open(&s) != TIU_OK) {
+    if (ti_session_open(&s) != TI_OK) {
         checks++;
         fails++;
-        printf("FAIL: tiu_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CX2,
-               tiu_error_str());
+        printf("FAIL: ti_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CX2,
+               ti_error_str());
         printf("  the calculator queued %u Stream acks; the host wrote %zu bytes:\n",
-               c.acks, tiu_mock_sent()->len);
-        dump(tiu_mock_sent()->data, tiu_mock_sent()->len);
-        tiu_mock_reset();
+               c.acks, ti_mock_sent()->len);
+        dump(ti_mock_sent()->data, ti_mock_sent()->len);
+        ti_mock_reset();
         return;
     }
     CHECK(s != NULL);
-    CHECK(tiu_session_ping(s) == TIU_OK);
-    tiu_session_close(s);
-    log = tiu_mock_sent();
+    CHECK(ti_session_ping(s) == TI_OK);
+    ti_session_close(s);
+    log = ti_mock_sent();
 
     /* One Stream ack per Stream message the host sent: six, no more. */
     CHECK(c.acks == 6);
@@ -524,26 +524,26 @@ static void test_cx2_session(void) {
 
     /* The tunnel really was brought up: the address answer goes out twice, on
      * numbers 0 and 1, with 0x80 in both. */
-    CHECK(v[0].h.service == TIU_NN_SVC_ADDR);
-    CHECK(v[0].h.length == TIU_NN_HDR + 1);
+    CHECK(v[0].h.service == TI_NN_SVC_ADDR);
+    CHECK(v[0].h.length == TI_NN_HDR + 1);
     CHECK(v[0].h.seqno == 0);
     CHECK(v[0].plen == 1 && v[0].pl[0] == 0x80);
-    CHECK(v[1].h.service == TIU_NN_SVC_ADDR);
+    CHECK(v[1].h.service == TI_NN_SVC_ADDR);
     CHECK(v[1].h.seqno == 1);
     CHECK(v[1].plen == 1 && v[1].pl[0] == 0x80);
 
     /* The unknown-service question wanted an ack, which echoes its number and
      * takes none of its own; the answer is therefore number 2. */
-    CHECK(v[2].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK));
+    CHECK(v[2].h.service == (uint8_t)(TI_NN_SVC_UNKNOWN | TI_NN_ACK));
     CHECK(v[2].h.seqno == 1);
     CHECK(v[2].plen == 0);
-    CHECK(v[3].h.service == TIU_NN_SVC_UNKNOWN);
+    CHECK(v[3].h.service == TI_NN_SVC_UNKNOWN);
     CHECK(v[3].h.seqno == 2);
     CHECK(v[3].plen == 2 && v[3].pl[0] == 0x81 && v[3].pl[1] == 0x03);
 
     /* And the 29-byte time reply, which is the last step of the calculator's
      * own bring-up. */
-    CHECK(v[4].h.service == TIU_NN_SVC_TIME);
+    CHECK(v[4].h.service == TI_NN_SVC_TIME);
     CHECK(v[4].h.length == 29);
     CHECK(v[4].h.seqno == 3);
     CHECK(v[4].plen == 17 && v[4].pl[0] == 0x80);
@@ -551,16 +551,16 @@ static void test_cx2_session(void) {
     /* Replies come from 0xFE and go to the calculator; the one ack the host
      * sends copies the broadcast question's addresses, swapped. */
     for (i = 0; i < n; i++) {
-        if (v[i].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK)) {
+        if (v[i].h.service == (uint8_t)(TI_NN_SVC_UNKNOWN | TI_NN_ACK)) {
             acked++;
-            CHECK(v[i].h.src == TIU_NN_ADDR_ALL);
-            CHECK(v[i].h.dest == TIU_NN_ADDR_ALL);
+            CHECK(v[i].h.src == TI_NN_ADDR_ALL);
+            CHECK(v[i].h.dest == TI_NN_ADDR_ALL);
             CHECK(v[i].h.req_ack == 0);
             continue;
         }
-        CHECK(v[i].h.src == TIU_NN_ADDR_HOST);
-        CHECK(v[i].h.dest == TIU_NN_ADDR_CALC);
-        if (v[i].h.service != TIU_NN_SVC_STREAM) {
+        CHECK(v[i].h.src == TI_NN_ADDR_HOST);
+        CHECK(v[i].h.dest == TI_NN_ADDR_CALC);
+        if (v[i].h.service != TI_NN_SVC_STREAM) {
             CHECK(v[i].h.req_ack == 0);
             continue;
         }
@@ -579,7 +579,7 @@ static void test_cx2_session(void) {
     CHECK(acked == 1);
     CHECK(streamed == CX2_FRAMES);
 
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
@@ -587,28 +587,28 @@ static void test_cx2_session(void) {
 
 static void test_classic_session(void) {
     calculator c;
-    tiu_session *s = NULL;
-    const tiu_buf *log;
+    ti_session *s = NULL;
+    const ti_buf *log;
     size_t off = 0, i;
     wire_frame f;
 
-    /* No tiu_mock_set_pid here on purpose: tiu_mock_reset has to put the
+    /* No ti_mock_set_pid here on purpose: ti_mock_reset has to put the
      * identity back to 0xE012, or tests would inherit each other's model. */
     use_mock();
     c = build_classic();
 
-    if (tiu_session_open(&s) != TIU_OK) {
+    if (ti_session_open(&s) != TI_OK) {
         checks++;
         fails++;
-        printf("FAIL: tiu_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CLASSIC,
-               tiu_error_str());
-        tiu_mock_reset();
+        printf("FAIL: ti_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CLASSIC,
+               ti_error_str());
+        ti_mock_reset();
         return;
     }
     CHECK(c.acks == 0);            /* a classic wire has no tunnel acks to send */
-    CHECK(tiu_session_ping(s) == TIU_OK);
-    tiu_session_close(s);
-    log = tiu_mock_sent();
+    CHECK(ti_session_ping(s) == TI_OK);
+    ti_session_close(s);
+    log = ti_mock_sent();
 
     /* Raw Link framing end to end, frame for frame what a classic calculator
      * expects: assignment, refused login, login service dropped, the echo round
@@ -620,7 +620,7 @@ static void test_classic_session(void) {
     CHECK(!link_next(log, &off, &f));     /* nothing was sent after the disconnect */
     CHECK(off == log->len);              /* and no byte of the log was skipped */
 
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
@@ -630,21 +630,21 @@ static void test_classic_session(void) {
  * must not get a session opened.  Without this, the branch could be "try
  * NavNet, fall back to raw" and no test would notice. */
 static void test_unframed_link_is_rejected(void) {
-    tiu_session *s = NULL;
+    ti_session *s = NULL;
 
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     (void)build_classic();         /* the frames, with no tunnel around them */
 
-    CHECK(tiu_session_open(&s) != TIU_OK);
+    CHECK(ti_session_open(&s) != TI_OK);
     CHECK(s == NULL);
     /* The refusal is the tunnel's, not a transport that never opened: the
        session opened the transport, released it again, and never got as far as
        writing a Link frame for the calculator to ignore. */
-    CHECK(tiu_mock_closes() == 1);
-    CHECK(tiu_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 1);
+    CHECK(ti_mock_sent()->len == 0);
 
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
@@ -654,32 +654,32 @@ static void test_unframed_link_is_rejected(void) {
  * a session that cannot tell a dead cable from silence polls it for ever. */
 static void test_broken_wire_is_not_idle(void) {
     calculator c;
-    tiu_session *s = NULL;
+    ti_session *s = NULL;
 
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     /* The bring-up only: nothing is queued to answer what follows the open. */
     c = build_cx2(false);
 
-    if (tiu_session_open(&s) != TIU_OK) {
+    if (ti_session_open(&s) != TI_OK) {
         checks++;
         fails++;
-        printf("FAIL: tiu_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CX2,
-               tiu_error_str());
-        tiu_mock_reset();
+        printf("FAIL: ti_session_open on a 0x%04X mock: %s\n", (unsigned)PID_CX2,
+               ti_error_str());
+        ti_mock_reset();
         return;
     }
 
     /* The ping's own Stream message is still acked, so the injected failure
        lands on the read that would otherwise have reported an idle wire. */
     calc_ack_next(&c);
-    tiu_mock_fail_next_read(TIU_E_IO);
-    CHECK(tiu_session_ping(s) == TIU_E_IO);
-    CHECK(strcmp(tiu_error_str(), MOCK_FAIL_TEXT) == 0);
+    ti_mock_fail_next_read(TI_E_IO);
+    CHECK(ti_session_ping(s) == TI_E_IO);
+    CHECK(strcmp(ti_error_str(), MOCK_FAIL_TEXT) == 0);
 
-    tiu_session_close(s);   /* its disconnect has no ack either; close swallows that */
-    CHECK(tiu_mock_closes() == 1);
-    tiu_mock_reset();
+    ti_session_close(s);   /* its disconnect has no ack either; close swallows that */
+    CHECK(ti_mock_closes() == 1);
+    ti_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
@@ -690,49 +690,49 @@ static void test_broken_wire_is_not_idle(void) {
  * get past its first write.  That is the only open that fails with a live
  * tunnel under it, so it is where sk_free has to release both. */
 static void test_failed_handshake_releases_everything(void) {
-    tiu_session *s = NULL;
-    const tiu_buf *log;
+    ti_session *s = NULL;
+    const ti_buf *log;
     wire_msg v[MSG_MAX];
     wire_frame f;
     size_t n;
 
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     (void)build_tunnel_up();
-    CHECK(tiu_mock_closes() == 0);   /* the count starts from the reset, not older */
+    CHECK(ti_mock_closes() == 0);   /* the count starts from the reset, not older */
 
-    CHECK(tiu_session_open(&s) != TIU_OK);
+    CHECK(ti_session_open(&s) != TI_OK);
     CHECK(s == NULL);
 
     /* Both releases happened, once each.  A silent leak of the session and the
        tunnel structs is invisible from here; a double close is not. */
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(ti_mock_closes() == 1);
 
     /* The tunnel really was live when the handshake gave up: the five handshake
        replies, then the assignment as a Stream message nobody ever acked - three
        times, because an unacked Stream frame is retransmitted twice on the same
        sequence number before the write gives up. */
-    log = tiu_mock_sent();
+    log = ti_mock_sent();
     n = tunnel_msgs(log, v, MSG_MAX);
     CHECK(n == 8);
     if (n == 8) {
-        CHECK(v[0].h.service == TIU_NN_SVC_ADDR);
-        CHECK(v[1].h.service == TIU_NN_SVC_ADDR);
-        CHECK(v[2].h.service == (uint8_t)(TIU_NN_SVC_UNKNOWN | TIU_NN_ACK));
-        CHECK(v[3].h.service == TIU_NN_SVC_UNKNOWN);
-        CHECK(v[4].h.service == TIU_NN_SVC_TIME);
-        CHECK(v[5].h.service == TIU_NN_SVC_STREAM);
+        CHECK(v[0].h.service == TI_NN_SVC_ADDR);
+        CHECK(v[1].h.service == TI_NN_SVC_ADDR);
+        CHECK(v[2].h.service == (uint8_t)(TI_NN_SVC_UNKNOWN | TI_NN_ACK));
+        CHECK(v[3].h.service == TI_NN_SVC_UNKNOWN);
+        CHECK(v[4].h.service == TI_NN_SVC_TIME);
+        CHECK(v[5].h.service == TI_NN_SVC_STREAM);
         CHECK(v[5].h.seqno == 4);                  /* after those four replies */
         CHECK(frame_of(v[5].pl, v[5].plen, &f));
         CHECK_FRAME(&f, &CX2_WIRE[0]);             /* the assignment, and nothing else */
-        CHECK(v[6].h.service == TIU_NN_SVC_STREAM && v[6].h.seqno == 4);
-        CHECK(v[7].h.service == TIU_NN_SVC_STREAM && v[7].h.seqno == 4);
+        CHECK(v[6].h.service == TI_NN_SVC_STREAM && v[6].h.seqno == 4);
+        CHECK(v[7].h.service == TI_NN_SVC_STREAM && v[7].h.seqno == 4);
         CHECK(v[6].plen == v[5].plen && v[7].plen == v[5].plen);
         CHECK(v[6].plen == v[5].plen && memcmp(v[6].pl, v[5].pl, v[5].plen) == 0);
         CHECK(v[7].plen == v[5].plen && memcmp(v[7].pl, v[5].pl, v[5].plen) == 0);
     }
 
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */
@@ -752,7 +752,7 @@ static void test_failed_handshake_releases_everything(void) {
  * less the 0x05 opcode byte. */
 #define OS_CHUNK_CX2 1439u
 
-int tiu_cmd_dev_sendos(int argc, char **argv);
+int ti_cmd_dev_sendos(int argc, char **argv);
 
 /* device-info command 03 on a CX II CAS: the document extension, then the OS
  * one, which is what decides the packet size. */
@@ -821,13 +821,13 @@ static void script_chunk(calculator *c, bool reply_first, const void *reply, siz
 
 /* A bundle on disk, so the command's own local checks run for real. */
 static char g_dir[] = "/tmp/ti-cx2-sendos-XXXXXX";
-static tiu_buf g_img;
+static ti_buf g_img;
 
 static int make_image(size_t size_bytes) {
     size_t i;
 
-    tiu_buf_free(&g_img);
-    if (tiu_buf_reserve(&g_img, size_bytes) != TIU_OK) return 0;
+    ti_buf_free(&g_img);
+    if (ti_buf_reserve(&g_img, size_bytes) != TI_OK) return 0;
     for (i = 0; i < size_bytes; i++) g_img.data[i] = (uint8_t)(i * 7 + 3);
     g_img.len = size_bytes;
     return 1;
@@ -873,7 +873,7 @@ static int run_sendos(const char *path) {
         return -1;
     }
     close(fds[1]);
-    rc = tiu_cmd_dev_sendos(2, argv);
+    rc = ti_cmd_dev_sendos(2, argv);
     fflush(stdout);
     dup2(saved, STDOUT_FILENO);
     close(saved);
@@ -896,7 +896,7 @@ static size_t os_packets(const wire_msg *v, size_t n, uint8_t opcode, os_packet 
     for (i = 0; i < n; i++) {
         wire_frame f;
 
-        if (v[i].h.service != TIU_NN_SVC_STREAM) continue;
+        if (v[i].h.service != TI_NN_SVC_STREAM) continue;
         if (!frame_of(v[i].pl, v[i].plen, &f)) continue;
         if (f.hd.dst_sid != SID_OS || f.hd.ack != 0 || f.hd.src_sid == SID_DROP) continue;
         if (f.len < 1 || f.data[0] != opcode) continue;
@@ -927,7 +927,7 @@ static void test_cx2_sendos_chunks(void) {
         return;
     }
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     c = build_cx2(false);                    /* tunnel up, Link handshake inside it */
     script_preflight(&c, EXT_TCO2, sizeof EXT_TCO2);
     script_begin(&c);
@@ -940,12 +940,12 @@ static void test_cx2_sendos_chunks(void) {
 
     {
         int rc = run_sendos(path);
-        if (rc != TIU_OK) printf("  last error: %s\n", tiu_error_str());
-        CHECK(rc == TIU_OK);
+        if (rc != TI_OK) printf("  last error: %s\n", ti_error_str());
+        CHECK(rc == TI_OK);
     }
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(ti_mock_closes() == 1);
 
-    n = tunnel_msgs(tiu_mock_sent(), v, MSG_MAX);
+    n = tunnel_msgs(ti_mock_sent(), v, MSG_MAX);
     packets = os_packets(v, n, 0x05, pkt, 4);
     /* Three packets: 1439 + 1439 + the 10 bytes left, never 253-byte ones. */
     CHECK(packets == 3);
@@ -960,7 +960,7 @@ static void test_cx2_sendos_chunks(void) {
         check_bytes(pkt[0].f.data, pkt[0].f.len, want, 1 + OS_CHUNK_CX2,
                     "the first data packet", __LINE__);
         CHECK(v[pkt[0].msg].h.length
-              == TIU_NN_HDR + TIU_LINK_HDR + 4 + 1 + OS_CHUNK_CX2);
+              == TI_NN_HDR + TI_LINK_HDR + 4 + 1 + OS_CHUNK_CX2);
 
         memcpy(want + 1, g_img.data + OS_CHUNK_CX2, OS_CHUNK_CX2);
         CHECK(pkt[1].f.len == 1 + OS_CHUNK_CX2);
@@ -983,7 +983,7 @@ static void test_cx2_sendos_chunks(void) {
         static const uint8_t want_begin[5] = { 0x03, 0x00, 0x00, 0x0B, 0x48 };
         CHECK_BYTES(pkt[0].f.data, pkt[0].f.len, want_begin, sizeof want_begin);
     }
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* A refusal in mid-flight.  FF 04 arrives in front of the Stream ack of the
@@ -1003,21 +1003,21 @@ static void test_cx2_sendos_refusal(void) {
         return;
     }
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     c = build_cx2(false);
     script_preflight(&c, EXT_TCO2, sizeof EXT_TCO2);
     script_begin(&c);
     script_chunk(&c, false, VERDICT_OK, sizeof VERDICT_OK);  /* the header is accepted */
     script_chunk(&c, true, REFUSED, sizeof REFUSED);         /* FF 04 before its ack */
 
-    CHECK(run_sendos(path) == TIU_E_DEVICE);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_sendos(path) == TI_E_DEVICE);
+    CHECK(ti_mock_closes() == 1);
 
-    n = tunnel_msgs(tiu_mock_sent(), v, MSG_MAX);
+    n = tunnel_msgs(ti_mock_sent(), v, MSG_MAX);
     packets = os_packets(v, n, 0x05, pkt, 4);
     /* Two packets went out and not three: nothing follows a refusal. */
     CHECK(packets == 2);
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* The other CX II habit: the Stream ack of a data packet is lost.  The write
@@ -1037,17 +1037,17 @@ static void test_cx2_sendos_lost_ack(void) {
         return;
     }
     use_mock();
-    tiu_mock_set_pid(PID_CX2);
+    ti_mock_set_pid(PID_CX2);
     c = build_cx2(false);
     script_preflight(&c, EXT_TCO2, sizeof EXT_TCO2);
     script_begin(&c);
     /* Nothing for the first data packet: its Stream ack is the one that goes
      * missing. */
 
-    CHECK(run_sendos(path) == TIU_E_DEVICE);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_sendos(path) == TI_E_DEVICE);
+    CHECK(ti_mock_closes() == 1);
 
-    n = tunnel_msgs(tiu_mock_sent(), v, MSG_MAX);
+    n = tunnel_msgs(ti_mock_sent(), v, MSG_MAX);
     packets = os_packets(v, n, 0x05, pkt, 8);
     /* The same packet three times: the write and its two retries. */
     CHECK(packets == 3);
@@ -1062,7 +1062,7 @@ static void test_cx2_sendos_lost_ack(void) {
     }
     /* Only one data packet was ever attempted, whatever the retries did. */
     CHECK(os_packets(v, n, 0x03, pkt, 8) == 1);
-    tiu_mock_reset();
+    ti_mock_reset();
 }
 
 /* ------------------------------------------------------------------ */

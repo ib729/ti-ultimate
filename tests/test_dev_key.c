@@ -6,7 +6,7 @@
  */
 #include "wire.h"
 
-int tiu_cmd_dev_key(int argc, char **argv);
+int ti_cmd_dev_key(int argc, char **argv);
 
 #define SID_KEYS 0x4042
 /* The batch bound cmd_key.c enforces: the host service ids a fresh session
@@ -66,23 +66,23 @@ static void test_happy_one_key(void) {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00
     };
     wire_frame f[WIRE_MAX];
-    tiu_buf receipt;
+    ti_buf receipt;
     char *argv[] = { (char *)"home" };
     size_t n, at;
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_key_exchange(1);
-    tiu_buf_init(&receipt);
-    rc = capture_stdout(&receipt, tiu_cmd_dev_key, 1, argv);
-    CHECK(rc == TIU_OK);
-    if (rc != TIU_OK) { printf("  last error: %s\n", tiu_error_str()); return; }
+    ti_buf_init(&receipt);
+    rc = capture_stdout(&receipt, ti_cmd_dev_key, 1, argv);
+    CHECK(rc == TI_OK);
+    if (rc != TI_OK) { printf("  last error: %s\n", ti_error_str()); return; }
     CHECK(receipt.len == sizeof "sent 1 key event\n" - 1 &&
           memcmp(receipt.data, "sent 1 key event\n", receipt.len) == 0);
-    tiu_buf_free(&receipt);
+    ti_buf_free(&receipt);
 
-    n = frames_collect(tiu_mock_sent(), f, WIRE_MAX);
+    n = frames_collect(ti_mock_sent(), f, WIRE_MAX);
     /* Bring-up (5), the handover disconnect, two descriptor packets and the
        acknowledgement each draws, the keypad disconnect, start, event, and
        the closing disconnect: 14. */
@@ -112,8 +112,8 @@ static void test_happy_one_key(void) {
         CHECK(f[n - 1].data[0] == (uint8_t)(HOST_SID_3 >> 8));
         CHECK(f[n - 1].data[1] == (uint8_t)(HOST_SID_3 & 0xFF));
     }
-    CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 2);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(frames_to(ti_mock_sent(), SID_KEYS) == 2);
+    CHECK(ti_mock_closes() == 1);
 }
 
 static void test_happy_batch(void) {
@@ -123,14 +123,14 @@ static void test_happy_batch(void) {
     size_t n, at, i, seen = 0;
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_key_exchange(2);
-    rc = discard_stdout(tiu_cmd_dev_key, 2, argv);
-    CHECK(rc == TIU_OK);
-    if (rc != TIU_OK) { printf("  last error: %s\n", tiu_error_str()); return; }
+    rc = discard_stdout(ti_cmd_dev_key, 2, argv);
+    CHECK(rc == TI_OK);
+    if (rc != TI_OK) { printf("  last error: %s\n", ti_error_str()); return; }
 
-    n = frames_collect(tiu_mock_sent(), f, WIRE_MAX);
+    n = frames_collect(ti_mock_sent(), f, WIRE_MAX);
     for (at = 0; at < n; at++) {
         if (f[at].hd.dst_sid == SID_KEYS && f[at].hd.ack == 0 &&
             f[at].hd.src_sid != SID_DROP) break;
@@ -158,7 +158,7 @@ static void test_happy_batch(void) {
         CHECK(f[at + 3].hd.seq == 9);
         CHECK_BYTES(f[at + 3].data, f[at + 3].len, ev);
     }
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* A calculator in recovery has no home screen to drive; nothing may reach the
@@ -167,14 +167,14 @@ static void test_refuses_recovery(void) {
     char *argv[] = { (char *)"home" };
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(1, 0x7F, 1, 0x0E);   /* run level 1: boot code */
-    rc = tiu_cmd_dev_key(1, argv);
-    CHECK(rc == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    rc = ti_cmd_dev_key(1, argv);
+    CHECK(rc == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_KEYS) == 0);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* A refused start packet stops the batch: the event for that key never goes
@@ -184,16 +184,16 @@ static void test_start_nack(void) {
     char *argv[] = { (char *)"home", (char *)"a" };
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(2, 0x7F, 1, 0x0E);
-    tiu_wr16be(nack, SID_KEYS);
+    ti_wr16be(nack, SID_KEYS);
     q_raw(DEV_ADDR, HOST_ADDR, 0x00D3, HOST_SID_3, 0x0A, 6, nack, sizeof nack);
-    rc = tiu_cmd_dev_key(2, argv);
-    CHECK(rc == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 1);
-    CHECK(tiu_mock_closes() == 1);
+    rc = ti_cmd_dev_key(2, argv);
+    CHECK(rc == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_KEYS) == 1);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* There is no CX II (0xE022) gate to pin down: cmd_key.c states that it makes
@@ -209,16 +209,16 @@ static void test_other_run_levels(void) {
     for (i = 0; i < sizeof levels; i++) {
         int rc;
 
-        tiu_mock_reset();
-        CHECK(tiu_transport_select("mock") == TIU_OK);
+        ti_mock_reset();
+        CHECK(ti_transport_select("mock") == TI_OK);
         q_open_14();
         q_info_answers(levels[i], 0x7F, 1, 0x0E);
-        rc = tiu_cmd_dev_key(1, argv);
-        CHECK(rc == TIU_E_DEVICE);
+        rc = ti_cmd_dev_key(1, argv);
+        CHECK(rc == TI_E_DEVICE);
         /* The refusal names the level, so a user can tell why nothing moved. */
-        CHECK(strstr(tiu_error_str(), "run level") != NULL);
-        CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 0);
-        CHECK(tiu_mock_closes() == 1);
+        CHECK(strstr(ti_error_str(), "run level") != NULL);
+        CHECK(frames_to(ti_mock_sent(), SID_KEYS) == 0);
+        CHECK(ti_mock_closes() == 1);
     }
 }
 
@@ -231,24 +231,24 @@ static void test_bad_key_args(void) {
     char *only_dashdash[] = { (char *)"--" };
     char *mixed[] = { (char *)"home", (char *)"" };
     char *unknown[] = { (char *)"home", (char *)"a", (char *)"menu" };
-    bool saved = tiu_g.dry_run;
+    bool saved = ti_g.dry_run;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
 
-    CHECK(tiu_cmd_dev_key(1, empty) == TIU_E_USAGE);
-    CHECK(tiu_cmd_dev_key(1, lone_dash) == TIU_E_USAGE);
-    CHECK(tiu_cmd_dev_key(1, only_dashdash) == TIU_E_USAGE);
-    CHECK(tiu_cmd_dev_key(2, mixed) == TIU_E_USAGE);
-    CHECK(tiu_cmd_dev_key(3, unknown) == TIU_E_USAGE);
+    CHECK(ti_cmd_dev_key(1, empty) == TI_E_USAGE);
+    CHECK(ti_cmd_dev_key(1, lone_dash) == TI_E_USAGE);
+    CHECK(ti_cmd_dev_key(1, only_dashdash) == TI_E_USAGE);
+    CHECK(ti_cmd_dev_key(2, mixed) == TI_E_USAGE);
+    CHECK(ti_cmd_dev_key(3, unknown) == TI_E_USAGE);
 
     /* A dry run does not excuse a bad key: the arguments are parsed first. */
-    tiu_g.dry_run = true;
-    CHECK(tiu_cmd_dev_key(1, lone_dash) == TIU_E_USAGE);
-    tiu_g.dry_run = saved;
+    ti_g.dry_run = true;
+    CHECK(ti_cmd_dev_key(1, lone_dash) == TI_E_USAGE);
+    ti_g.dry_run = saved;
 
-    CHECK(tiu_mock_sent()->len == 0);
-    CHECK(tiu_mock_closes() == 0);
+    CHECK(ti_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 0);
 }
 
 /* After a literal -- every argument is a key name, so a real one gets through
@@ -257,14 +257,14 @@ static void test_dashdash_key(void) {
     char *argv[] = { (char *)"--", (char *)"home" };
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_key_exchange(1);
-    rc = discard_stdout(tiu_cmd_dev_key, 2, argv);
-    CHECK(rc == TIU_OK);
-    if (rc != TIU_OK) printf("  last error: %s\n", tiu_error_str());
-    CHECK(frames_to(tiu_mock_sent(), SID_KEYS) == 2);
-    CHECK(tiu_mock_closes() == 1);
+    rc = discard_stdout(ti_cmd_dev_key, 2, argv);
+    CHECK(rc == TI_OK);
+    if (rc != TI_OK) printf("  last error: %s\n", ti_error_str());
+    CHECK(frames_to(ti_mock_sent(), SID_KEYS) == 2);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* Usage errors fail before a transport exists: nothing is sent, nothing is
@@ -278,35 +278,35 @@ static void test_usage(void) {
     char *after_dashdash[] = { (char *)"--", (char *)"menu" };
     size_t i;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
 
-    CHECK(tiu_cmd_dev_key(0, no_args) == TIU_E_USAGE);
-    CHECK(tiu_cmd_dev_key(2, unknown) == TIU_E_USAGE);
-    CHECK(tiu_cmd_dev_key(1, option) == TIU_E_USAGE);
+    CHECK(ti_cmd_dev_key(0, no_args) == TI_E_USAGE);
+    CHECK(ti_cmd_dev_key(2, unknown) == TI_E_USAGE);
+    CHECK(ti_cmd_dev_key(1, option) == TI_E_USAGE);
     /* After -- an argument is a key name, not an option; unknown still fails. */
-    CHECK(tiu_cmd_dev_key(2, after_dashdash) == TIU_E_USAGE);
-    CHECK(tiu_mock_sent()->len == 0);
-    CHECK(tiu_mock_closes() == 0);
+    CHECK(ti_cmd_dev_key(2, after_dashdash) == TI_E_USAGE);
+    CHECK(ti_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 0);
 
     /* One more key than the host service ids can carry is refused unopened. */
     for (i = 0; i < KEY_BATCH_MAX + 1; i++) many[i] = key;
-    CHECK(tiu_cmd_dev_key((int)(KEY_BATCH_MAX + 1), many) == TIU_E_USAGE);
-    CHECK(tiu_mock_sent()->len == 0);
+    CHECK(ti_cmd_dev_key((int)(KEY_BATCH_MAX + 1), many) == TI_E_USAGE);
+    CHECK(ti_mock_sent()->len == 0);
 }
 
 /* A dry run reports and sends nothing at all. */
 static void test_dry_run(void) {
     char *argv[] = { (char *)"home", (char *)"a" };
-    bool saved = tiu_g.dry_run;
+    bool saved = ti_g.dry_run;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
-    tiu_g.dry_run = true;
-    CHECK(tiu_cmd_dev_key(2, argv) == TIU_OK);
-    tiu_g.dry_run = saved;
-    CHECK(tiu_mock_sent()->len == 0);
-    CHECK(tiu_mock_closes() == 0);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
+    ti_g.dry_run = true;
+    CHECK(ti_cmd_dev_key(2, argv) == TI_OK);
+    ti_g.dry_run = saved;
+    CHECK(ti_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 0);
 }
 
 int main(void) {

@@ -118,7 +118,7 @@ static void expect(const char *got, const char *want, int line) {
 #define EXPECT(got, want) expect((got), (want), __LINE__)
 
 /* A decoded buffer against a C string. */
-static void expect_buf(const tiu_buf *b, const char *want, int line) {
+static void expect_buf(const ti_buf *b, const char *want, int line) {
     checks++;
     if (b->data == NULL || b->len != strlen(want) || memcmp(b->data, want, b->len) != 0) {
         failures++;
@@ -188,7 +188,7 @@ static char *run_capture_fn(cmd_fn fn, int argc, char **argv, int *rc_out) {
 }
 
 static char *run_capture(int argc, char **argv, int *rc_out) {
-    return run_capture_fn(tiu_cmd_doc_settings, argc, argv, rc_out);
+    return run_capture_fn(ti_cmd_doc_settings, argc, argv, rc_out);
 }
 
 /* mkstemp plus a full write, so a test can point the command at bytes it
@@ -220,28 +220,28 @@ static bool temp_with(const void *data, size_t len, char *path, size_t cap) {
 /* Document.xml as a method-13 payload, the envelope real documents carry: the
    TIXC stream raw-deflated, then XORed behind a 40-byte TIEN header. The seed
    is fixed so builds are reproducible. */
-static int build_m13(const char *xml, tiu_buf *payload) {
-    tiu_buf tok;
-    tiu_m13_header h;
+static int build_m13(const char *xml, ti_buf *payload) {
+    ti_buf tok;
+    ti_m13_header h;
     int rc;
 
-    tiu_buf_init(&tok);
-    rc = tiu_tixc_encode(xml, strlen(xml), &tok);
-    if (rc == TIU_OK) rc = tiu_m13_default_header(&h, 0x12345678u);
-    if (rc == TIU_OK) rc = tiu_m13_encode(tok.data, tok.len, &h, payload);
-    tiu_buf_free(&tok);
+    ti_buf_init(&tok);
+    rc = ti_tixc_encode(xml, strlen(xml), &tok);
+    if (rc == TI_OK) rc = ti_m13_default_header(&h, 0x12345678u);
+    if (rc == TI_OK) rc = ti_m13_encode(tok.data, tok.len, &h, payload);
+    ti_buf_free(&tok);
     return rc;
 }
 
 /* A two-entry container: Document.xml carrying `xml` by `method`, then a
    companion entry as stored bytes. crc32 and the uncompressed size describe
    the readable document, the reading verify applies. */
-static int build_container(const char *xml, uint16_t method, tiu_buf *out) {
-    tiu_zip_item items[2];
-    tiu_buf payload;
-    int rc = TIU_OK;
+static int build_container(const char *xml, uint16_t method, ti_buf *out) {
+    ti_zip_item items[2];
+    ti_buf payload;
+    int rc = TI_OK;
 
-    tiu_buf_init(&payload);
+    ti_buf_init(&payload);
     memset(items, 0, sizeof items);
     memcpy(items[0].name, "Document.xml", sizeof "Document.xml");
     memcpy(items[1].name, "Problem1.xml", sizeof "Problem1.xml");
@@ -251,7 +251,7 @@ static int build_container(const char *xml, uint16_t method, tiu_buf *out) {
     items[1].size = sizeof COMPANION;
     items[1].usize = sizeof COMPANION;
     items[1].method = 0;
-    items[1].crc32 = tiu_crc32(COMPANION, sizeof COMPANION);
+    items[1].crc32 = ti_crc32(COMPANION, sizeof COMPANION);
     items[1].dos_time = 0x1111;
     items[1].dos_date = 0x2222;
 
@@ -260,71 +260,71 @@ static int build_container(const char *xml, uint16_t method, tiu_buf *out) {
         rc = build_m13(xml, &payload);
     } else {
         items[0].method = 0;
-        rc = tiu_buf_append(&payload, xml, strlen(xml));
+        rc = ti_buf_append(&payload, xml, strlen(xml));
     }
-    if (rc == TIU_OK) {
+    if (rc == TI_OK) {
         items[0].data = payload.data;
         items[0].size = payload.len;
-        items[0].crc32 = tiu_crc32(xml, strlen(xml));
+        items[0].crc32 = ti_crc32(xml, strlen(xml));
         items[0].usize = (uint32_t)strlen(xml);
-        rc = tiu_zip_write(items, 2, 0x0900u, out);
+        rc = ti_zip_write(items, 2, 0x0900u, out);
     }
-    tiu_buf_free(&payload);
+    ti_buf_free(&payload);
     return rc;
 }
 
 /* Open `path` and decode Document.xml. The caller owns raw, z and plain and
-   releases them with tiu_buf_free / tiu_zip_close. */
-static int open_doc(const char *path, tiu_buf *raw, tiu_zip *z, tiu_buf *plain) {
-    tiu_buf stored;
+   releases them with ti_buf_free / ti_zip_close. */
+static int open_doc(const char *path, ti_buf *raw, ti_zip *z, ti_buf *plain) {
+    ti_buf stored;
     int rc;
 
-    tiu_buf_init(raw);
-    tiu_buf_init(&stored);
-    tiu_buf_init(plain);
+    ti_buf_init(raw);
+    ti_buf_init(&stored);
+    ti_buf_init(plain);
     memset(z, 0, sizeof *z);
-    rc = tiu_buf_read_file(path, raw);
-    if (rc != TIU_OK) goto out;
-    rc = tiu_zip_open(raw->data, raw->len, z);
-    if (rc != TIU_OK) goto out;
+    rc = ti_buf_read_file(path, raw);
+    if (rc != TI_OK) goto out;
+    rc = ti_zip_open(raw->data, raw->len, z);
+    if (rc != TI_OK) goto out;
     if (z->count != 2) {
-        rc = TIU_E_FORMAT;
+        rc = TI_E_FORMAT;
         goto out;
     }
-    rc = tiu_zip_raw(z, &z->entries[0], &stored);
-    if (rc == TIU_OK) rc = tiu_tns_decode_entry(&z->entries[0], &stored, 0, plain);
+    rc = ti_zip_raw(z, &z->entries[0], &stored);
+    if (rc == TI_OK) rc = ti_tns_decode_entry(&z->entries[0], &stored, 0, plain);
 out:
-    tiu_buf_free(&stored);
+    ti_buf_free(&stored);
     return rc;
 }
 
 /* One read form: the container built from `xml` by `method`, the report
    compared against `want`. */
 static void read_case(const char *xml, uint16_t method, const char *want, int line) {
-    tiu_buf bytes;
+    ti_buf bytes;
     char path[64];
     char *argv[1];
     char *got;
     int rc = -1;
 
-    tiu_buf_init(&bytes);
-    if (build_container(xml, method, &bytes) != TIU_OK) {
+    ti_buf_init(&bytes);
+    if (build_container(xml, method, &bytes) != TI_OK) {
         CHECK(0);
-        tiu_buf_free(&bytes);
+        ti_buf_free(&bytes);
         return;
     }
     if (!temp_with(bytes.data, bytes.len, path, sizeof path)) {
         CHECK(0);
-        tiu_buf_free(&bytes);
+        ti_buf_free(&bytes);
         return;
     }
     argv[0] = path;
     got = run_capture(1, argv, &rc);
-    check(rc == TIU_OK, "read exits 0", line);
+    check(rc == TI_OK, "read exits 0", line);
     expect(got, want, line);
     free(got);
     unlink(path);
-    tiu_buf_free(&bytes);
+    ti_buf_free(&bytes);
 }
 
 #define READ_CASE(xml, method, want) read_case((xml), (method), (want), __LINE__)
@@ -335,17 +335,17 @@ static void read_case(const char *xml, uint16_t method, const char *want, int li
    file byte for byte as it was. */
 static void write_case(const char *xml, uint16_t method, const char *pairs[][2], int npairs,
                        int want_rc, const char *want_xml, const char *want_read, int line) {
-    tiu_buf bytes, raw, plain, other, after;
-    tiu_zip z;
+    ti_buf bytes, raw, plain, other, after;
+    ti_zip z;
     char path[64];
     char *argv[2 + 3 * 4];
     int argc = 1, p;
     char *got;
     int rc = -1;
 
-    tiu_buf_init(&bytes);
-    tiu_buf_init(&after);
-    if (build_container(xml, method, &bytes) != TIU_OK) {
+    ti_buf_init(&bytes);
+    ti_buf_init(&after);
+    if (build_container(xml, method, &bytes) != TI_OK) {
         CHECK(0);
         goto out;
     }
@@ -363,16 +363,16 @@ static void write_case(const char *xml, uint16_t method, const char *pairs[][2],
     }
     got = run_capture(argc, argv, &rc);
     check(rc == want_rc, "exit code", line);
-    if (want_rc == TIU_OK) {
+    if (want_rc == TI_OK) {
         /* The write form is silent on stdout; the read form owns the report. */
         expect(got, "", line);
-        if (open_doc(path, &raw, &z, &plain) == TIU_OK) {
+        if (open_doc(path, &raw, &z, &plain) == TI_OK) {
             CHECK(z.count == 2);
             CHECK(z.version == 0x0900u);
             if (want_xml != NULL) EXPECT_BUF(&plain, want_xml);
             /* Everything the write did not name is exactly as it was: the
                companion bytes, the timestamps of both entries. */
-            if (tiu_zip_raw(&z, &z.entries[1], &other) == TIU_OK) {
+            if (ti_zip_raw(&z, &z.entries[1], &other) == TI_OK) {
                 CHECK(other.len == sizeof COMPANION
                       && memcmp(other.data, COMPANION, other.len) == 0);
             } else {
@@ -380,13 +380,13 @@ static void write_case(const char *xml, uint16_t method, const char *pairs[][2],
             }
             CHECK(z.entries[0].dos_time == 0x3333 && z.entries[0].dos_date == 0x4444);
             CHECK(z.entries[1].dos_time == 0x1111 && z.entries[1].dos_date == 0x2222);
-            tiu_buf_free(&other);
+            ti_buf_free(&other);
         } else {
             CHECK(0);
         }
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
-        tiu_buf_free(&plain);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
+        ti_buf_free(&plain);
         if (want_read != NULL) {
             char *rargv[1];
             int rrc = -1;
@@ -394,13 +394,13 @@ static void write_case(const char *xml, uint16_t method, const char *pairs[][2],
 
             rargv[0] = path;
             rgot = run_capture(1, rargv, &rrc);
-            check(rrc == TIU_OK, "read back exits 0", line);
+            check(rrc == TI_OK, "read back exits 0", line);
             expect(rgot, want_read, line);
             free(rgot);
         }
     } else {
         /* Refused before any byte moved. */
-        if (tiu_buf_read_file(path, &after) == TIU_OK) {
+        if (ti_buf_read_file(path, &after) == TI_OK) {
             CHECK(after.len == bytes.len
                   && (after.len == 0 || memcmp(after.data, bytes.data, after.len) == 0));
         } else {
@@ -410,8 +410,8 @@ static void write_case(const char *xml, uint16_t method, const char *pairs[][2],
     free(got);
     unlink(path);
 out:
-    tiu_buf_free(&after);
-    tiu_buf_free(&bytes);
+    ti_buf_free(&after);
+    ti_buf_free(&bytes);
 }
 
 #define WRITE_CASE(xml, method, pairs, want_rc, want_xml, want_read) \
@@ -456,7 +456,7 @@ static void test_read_fixture(void) {
     }
     argv[0] = (char *)fixture;
     got = run_capture(1, argv, &rc);
-    CHECK(rc == TIU_OK);
+    CHECK(rc == TI_OK);
     /* hello.tns carries no settings block: an empty report. */
     EXPECT(got, "");
     free(got);
@@ -466,9 +466,9 @@ static void test_replace(void) {
     static const char *one[][2] = { { "lang", "fr" } };
     static const char *twice[][2] = { { "lang", "a" }, { "lang", "b" } };
 
-    WRITE_CASE(SETTINGS_DOC, 0, one, TIU_OK, SETTINGS_DOC_LANG_FR, READ_LANG_FR);
+    WRITE_CASE(SETTINGS_DOC, 0, one, TI_OK, SETTINGS_DOC_LANG_FR, READ_LANG_FR);
     /* The same key twice on one line applies twice: the last value wins. */
-    WRITE_CASE(SETTINGS_DOC, 0, twice, TIU_OK, SETTINGS_DOC_LANG_AB, READ_LANG_LAST_WINS);
+    WRITE_CASE(SETTINGS_DOC, 0, twice, TI_OK, SETTINGS_DOC_LANG_AB, READ_LANG_LAST_WINS);
 }
 
 static void test_append(void) {
@@ -477,15 +477,15 @@ static void test_append(void) {
 
     /* A key that is not there yet goes in before the closing tag, after the
        last child. */
-    WRITE_CASE(SETTINGS_DOC, 0, one, TIU_OK, SETTINGS_DOC_EXAMCODE, READ_EXAMCODE);
-    WRITE_CASE(DECL "<doc><settings></settings></doc>", 0, empty, TIU_OK,
+    WRITE_CASE(SETTINGS_DOC, 0, one, TI_OK, SETTINGS_DOC_EXAMCODE, READ_EXAMCODE);
+    WRITE_CASE(DECL "<doc><settings></settings></doc>", 0, empty, TI_OK,
                DECL "<doc><settings><lang>fr</lang></settings></doc>", "lang = fr\n");
     /* A self-closing block takes its first child by losing the self-close. */
-    WRITE_CASE(DECL "<doc><settings/><nps>1</nps></doc>", 0, empty, TIU_OK,
+    WRITE_CASE(DECL "<doc><settings/><nps>1</nps></doc>", 0, empty, TI_OK,
                DECL "<doc><settings><lang>fr</lang></settings><nps>1</nps></doc>",
                "lang = fr\n");
     /* Whitespace between the '/' and the '>' does not hide the self-close. */
-    WRITE_CASE(DECL "<doc><settings / ><nps>1</nps></doc>", 0, empty, TIU_OK,
+    WRITE_CASE(DECL "<doc><settings / ><nps>1</nps></doc>", 0, empty, TI_OK,
                DECL "<doc><settings ><lang>fr</lang></settings><nps>1</nps></doc>",
                "lang = fr\n");
 }
@@ -494,7 +494,7 @@ static void test_multi_set(void) {
     static const char *two[][2] = { { "lang", "fr" }, { "examCode", "3" } };
 
     /* One call, a replace and an append: both land, in one rewrite. */
-    WRITE_CASE(SETTINGS_DOC, 0, two, TIU_OK, SETTINGS_DOC_BOTH, READ_BOTH);
+    WRITE_CASE(SETTINGS_DOC, 0, two, TI_OK, SETTINGS_DOC_BOTH, READ_BOTH);
 }
 
 static void test_prefix_neighbour(void) {
@@ -505,7 +505,7 @@ static void test_prefix_neighbour(void) {
     static const char *one[][2] = { { "lang", "fr" } };
 
     /* "lang" is not a prefix of "langx": only the exact name is replaced. */
-    WRITE_CASE(doc, 0, one, TIU_OK, patched, "langx = 9\nlang = fr\n");
+    WRITE_CASE(doc, 0, one, TI_OK, patched, "langx = 9\nlang = fr\n");
 }
 
 static void test_method13_write(void) {
@@ -513,7 +513,7 @@ static void test_method13_write(void) {
 
     /* The patched text goes back through the TIXC stream and the envelope the
        file arrived in. */
-    WRITE_CASE(SETTINGS_DOC, 13, one, TIU_OK, SETTINGS_DOC_LANG_FR, READ_LANG_FR);
+    WRITE_CASE(SETTINGS_DOC, 13, one, TI_OK, SETTINGS_DOC_LANG_FR, READ_LANG_FR);
 }
 
 static void test_escape(void) {
@@ -522,20 +522,20 @@ static void test_escape(void) {
     /* '&', '>' and '"' are legal text once escaped: the document holds the
        references, the codec hands that text back byte for byte in both
        flavours, and the read form reports the escaped value. */
-    WRITE_CASE(SETTINGS_DOC, 13, one, TIU_OK, SETTINGS_DOC_ESCAPED, READ_ESCAPED);
-    WRITE_CASE(SETTINGS_DOC, 0, one, TIU_OK, SETTINGS_DOC_ESCAPED, READ_ESCAPED);
+    WRITE_CASE(SETTINGS_DOC, 13, one, TI_OK, SETTINGS_DOC_ESCAPED, READ_ESCAPED);
+    WRITE_CASE(SETTINGS_DOC, 0, one, TI_OK, SETTINGS_DOC_ESCAPED, READ_ESCAPED);
 }
 
 static void test_noop_write_is_identical(void) {
-    tiu_buf bytes, after;
+    ti_buf bytes, after;
     char path[64];
     char *argv[5];
     char *got;
     int rc = -1;
 
-    tiu_buf_init(&bytes);
-    tiu_buf_init(&after);
-    if (build_container(SETTINGS_DOC, 13, &bytes) != TIU_OK) {
+    ti_buf_init(&bytes);
+    ti_buf_init(&after);
+    if (build_container(SETTINGS_DOC, 13, &bytes) != TI_OK) {
         CHECK(0);
         goto out;
     }
@@ -552,10 +552,10 @@ static void test_noop_write_is_identical(void) {
     argv[3] = (char *)"lang";
     argv[4] = (char *)"es";
     got = run_capture(5, argv, &rc);
-    CHECK(rc == TIU_OK);
+    CHECK(rc == TI_OK);
     expect(got, "", __LINE__);
     free(got);
-    if (tiu_buf_read_file(path, &after) == TIU_OK) {
+    if (ti_buf_read_file(path, &after) == TI_OK) {
         CHECK(after.len == bytes.len
               && (after.len == 0 || memcmp(after.data, bytes.data, after.len) == 0));
     } else {
@@ -563,28 +563,28 @@ static void test_noop_write_is_identical(void) {
     }
     unlink(path);
 out:
-    tiu_buf_free(&after);
-    tiu_buf_free(&bytes);
+    ti_buf_free(&after);
+    ti_buf_free(&bytes);
 }
 
 /* The rewritten container is one verify would sign off: CRC and sizes describe
    the readable document, entries decode. */
 static void test_verify_after_write(void) {
-    tiu_buf bytes;
+    ti_buf bytes;
     char path[64];
     char *argv[5];
     char *got;
     int rc = -1;
 
-    tiu_buf_init(&bytes);
-    if (build_container(SETTINGS_DOC, 13, &bytes) != TIU_OK) {
+    ti_buf_init(&bytes);
+    if (build_container(SETTINGS_DOC, 13, &bytes) != TI_OK) {
         CHECK(0);
-        tiu_buf_free(&bytes);
+        ti_buf_free(&bytes);
         return;
     }
     if (!temp_with(bytes.data, bytes.len, path, sizeof path)) {
         CHECK(0);
-        tiu_buf_free(&bytes);
+        ti_buf_free(&bytes);
         return;
     }
     argv[0] = path;
@@ -593,13 +593,13 @@ static void test_verify_after_write(void) {
     argv[3] = (char *)"lang";
     argv[4] = (char *)"fr";
     got = run_capture(5, argv, &rc);
-    CHECK(rc == TIU_OK);
+    CHECK(rc == TI_OK);
     free(got);
-    got = run_capture_fn(tiu_cmd_tns_verify, 1, argv, &rc);
-    CHECK(rc == TIU_OK);
+    got = run_capture_fn(ti_cmd_tns_verify, 1, argv, &rc);
+    CHECK(rc == TI_OK);
     free(got);
     unlink(path);
-    tiu_buf_free(&bytes);
+    ti_buf_free(&bytes);
 }
 
 static void test_refusals(void) {
@@ -611,69 +611,69 @@ static void test_refusals(void) {
     /* No complete block: the write is refused and the file is untouched. (A
        method-13 entry cannot carry unbalanced markup -- the codec refuses it
        before a container exists -- so this shape is stored.) */
-    WRITE_CASE(unclosed, 0, setlang, TIU_E_FORMAT, NULL, NULL);
+    WRITE_CASE(unclosed, 0, setlang, TI_E_FORMAT, NULL, NULL);
     /* A file whose XML has no settings at all. */
-    WRITE_CASE(DECL "<doc><problems/></doc>", 0, setlang, TIU_E_FORMAT, NULL, NULL);
-    WRITE_CASE(DECL "<doc><problems/></doc>", 13, setlang, TIU_E_FORMAT, NULL, NULL);
+    WRITE_CASE(DECL "<doc><problems/></doc>", 0, setlang, TI_E_FORMAT, NULL, NULL);
+    WRITE_CASE(DECL "<doc><problems/></doc>", 13, setlang, TI_E_FORMAT, NULL, NULL);
     /* Two blocks: which one to edit is a guess, so no write happens. */
-    WRITE_CASE(twoblocks, 0, setlang, TIU_E_FORMAT, NULL, NULL);
+    WRITE_CASE(twoblocks, 0, setlang, TI_E_FORMAT, NULL, NULL);
 }
 
 static void test_argument_errors(void) {
-    tiu_buf bytes;
+    ti_buf bytes;
     char path[64];
     char *got;
     int rc = -1;
 
-    tiu_buf_init(&bytes);
-    if (build_container(SETTINGS_DOC, 0, &bytes) != TIU_OK
+    ti_buf_init(&bytes);
+    if (build_container(SETTINGS_DOC, 0, &bytes) != TI_OK
             || !temp_with(bytes.data, bytes.len, path, sizeof path)) {
         CHECK(0);
-        tiu_buf_free(&bytes);
+        ti_buf_free(&bytes);
         return;
     }
-    tiu_buf_free(&bytes);
+    ti_buf_free(&bytes);
 
     {
         char *argv[] = { path, (char *)"--set", (char *)"lang" };
         got = run_capture(3, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* --set needs a KEY and a VALUE */
+        CHECK(rc == TI_E_USAGE);          /* --set needs a KEY and a VALUE */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--set", (char *)"a b", (char *)"v" };
         got = run_capture(4, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* a space cannot sit in a name */
+        CHECK(rc == TI_E_USAGE);          /* a space cannot sit in a name */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--set", (char *)"a<b", (char *)"v" };
         got = run_capture(4, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);
+        CHECK(rc == TI_E_USAGE);
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--set", (char *)"bad=key", (char *)"v" };
         got = run_capture(4, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* '=' cannot sit in a name */
+        CHECK(rc == TI_E_USAGE);          /* '=' cannot sit in a name */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--set", (char *)"1abc", (char *)"v" };
         got = run_capture(4, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* and a name cannot start with a digit */
+        CHECK(rc == TI_E_USAGE);          /* and a name cannot start with a digit */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--set", (char *)"bad\"key", (char *)"v" };
         got = run_capture(4, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* nor can a quote */
+        CHECK(rc == TI_E_USAGE);          /* nor can a quote */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--set", (char *)"lang", (char *)"a<b" };
         got = run_capture(4, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* '<' cannot sit in text */
+        CHECK(rc == TI_E_USAGE);          /* '<' cannot sit in text */
         free(got);
     }
     {
@@ -681,33 +681,33 @@ static void test_argument_errors(void) {
                          (char *)"fr" };
 
         got = run_capture(5, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* stdin is read, never rewritten */
+        CHECK(rc == TI_E_USAGE);          /* stdin is read, never rewritten */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--nonsense" };
         got = run_capture(2, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);
+        CHECK(rc == TI_E_USAGE);
         free(got);
     }
     {
         char *argv[] = { path, path };
         got = run_capture(2, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* one file per call */
+        CHECK(rc == TI_E_USAGE);          /* one file per call */
         free(got);
     }
     {
         char *argv[] = { path, (char *)"--", (char *)"--set" };
 
         got = run_capture(3, argv, &rc);
-        CHECK(rc == TIU_E_USAGE);          /* after --, --set is a file name */
+        CHECK(rc == TI_E_USAGE);          /* after --, --set is a file name */
         free(got);
         /* The double dash still guards a file name that reads like an option. */
         {
             char *argv2[] = { (char *)"--", path };
 
             got = run_capture(2, argv2, &rc);
-            CHECK(rc == TIU_OK);           /* the settings of path, read normally */
+            CHECK(rc == TI_OK);           /* the settings of path, read normally */
             free(got);
         }
     }
@@ -725,14 +725,14 @@ static void test_non_document(void) {
     if (temp_with(prose, sizeof prose - 1, path, sizeof path)) {
         argv[0] = path;
         got = run_capture(1, argv, &rc);
-        CHECK(rc == TIU_E_FORMAT);         /* a text file is not a container */
+        CHECK(rc == TI_E_FORMAT);         /* a text file is not a container */
         free(got);
         unlink(path);
     }
     if (temp_with(zipish, sizeof zipish, path, sizeof path)) {
         argv[0] = path;
         got = run_capture(1, argv, &rc);
-        CHECK(rc == TIU_E_FORMAT);         /* a plain ZIP is not a document */
+        CHECK(rc == TI_E_FORMAT);         /* a plain ZIP is not a document */
         free(got);
         unlink(path);
     }
@@ -740,7 +740,7 @@ static void test_non_document(void) {
         char *argv2[] = { (char *)"/tmp/ti-doc-settings-absent.tns" };
 
         got = run_capture(1, argv2, &rc);
-        CHECK(rc == TIU_E_IO);             /* no file at all */
+        CHECK(rc == TI_E_IO);             /* no file at all */
         free(got);
     }
     {
@@ -748,7 +748,7 @@ static void test_non_document(void) {
                           (char *)"lang", (char *)"fr" };
 
         got = run_capture(4, argv2, &rc);
-        CHECK(rc == TIU_E_IO);
+        CHECK(rc == TI_E_IO);
         free(got);
     }
 }
@@ -771,7 +771,7 @@ static void test_cut_survival(void) {
             return;
         }
         for (cut = 0; cut <= len; cut++) {
-            tiu_buf bytes;
+            ti_buf bytes;
             char path[64];
             char *argv[1];
             char *got;
@@ -780,22 +780,22 @@ static void test_cut_survival(void) {
             /* The container carries the document cut at `cut`. */
             memcpy(cut_doc, doc, cut);
             cut_doc[cut] = '\0';
-            tiu_buf_init(&bytes);
-            if (build_container(cut_doc, 0, &bytes) != TIU_OK) {
+            ti_buf_init(&bytes);
+            if (build_container(cut_doc, 0, &bytes) != TI_OK) {
                 CHECK(0);
-                tiu_buf_free(&bytes);
+                ti_buf_free(&bytes);
                 break;
             }
             if (!temp_with(bytes.data, bytes.len, path, sizeof path)) {
                 CHECK(0);
-                tiu_buf_free(&bytes);
+                ti_buf_free(&bytes);
                 break;
             }
-            tiu_buf_free(&bytes);
+            ti_buf_free(&bytes);
             /* A stored entry always decodes, so the read form never fails. */
             argv[0] = path;
             got = run_capture(1, argv, &rc);
-            CHECK(rc == TIU_OK);
+            CHECK(rc == TI_OK);
             free(got);
             /* The write form either splices or refuses; nothing else. */
             {
@@ -807,7 +807,7 @@ static void test_cut_survival(void) {
                 wargv[3] = (char *)"lang";
                 wargv[4] = (char *)"fr";
                 got = run_capture(5, wargv, &rc);
-                CHECK(rc == TIU_OK || rc == TIU_E_FORMAT);
+                CHECK(rc == TI_OK || rc == TI_E_FORMAT);
                 free(got);
             }
             unlink(path);

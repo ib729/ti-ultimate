@@ -24,7 +24,7 @@
  *     Nothing in the session's public surface retires one service without
  *     selecting another, so a batch rides a single selection: one host
  *     service id carries every key, and the disconnect happens once, at
- *     tiu_session_close().  Whether a calculator needs the per-key close is
+ *     ti_session_close().  Whether a calculator needs the per-key close is
  *     exactly what a capture still has to confirm.
  *   - no model or wire gate: whether the calculator accepts 0x4042 through a
  *     NavNet SE tunnel at all is unverified, but the tunnel carries these
@@ -46,21 +46,21 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TIU_KEY_SID 0x4042
+#define TI_KEY_SID 0x4042
 /* The session hands out host service ids 0x8001..0x80FF and bring-up spends
    the first one on echo; 253 more exist.  A batch this long is absurd on a
    human interface, but the bound is the honest capacity, not a mood. */
-#define TIU_KEY_MAX 253
-#define TIU_KEY_START_LEN 4
-#define TIU_KEY_EVENT_LEN 26
+#define TI_KEY_MAX 253
+#define TI_KEY_START_LEN 4
+#define TI_KEY_EVENT_LEN 26
 
 typedef struct {
     const char *name;
     uint8_t     code[3];
-} tiu_key_name;
+} ti_key_name;
 
 /* Codes with a source, see the header comment.  Matched without case. */
-static const tiu_key_name key_names[] = {
+static const ti_key_name key_names[] = {
     { "home", { 0x00, 0xFD, 0x00 } },
     { "a",    { 0x61, 0x66, 0x00 } }
 };
@@ -86,27 +86,27 @@ static int bad(const char *fmt, ...) {
     fputs("\nusage: ti dev key KEY...\nknown keys: ", stderr);
     fputs(key_list(names, sizeof names), stderr);
     fputc('\n', stderr);
-    return TIU_E_USAGE;
+    return TI_E_USAGE;
 }
 
-static int dev_open(tiu_session **out) {
-    char detail[TIU_ERRMSG];
-    int rc = tiu_session_open(out);
-    if (rc == TIU_OK) return TIU_OK;
-    snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "no device");
-    tiu_error_set(TIU_E_DEVICE, "no calculator on the usb transport: %s", detail);
-    return TIU_E_DEVICE;
+static int dev_open(ti_session **out) {
+    char detail[TI_ERRMSG];
+    int rc = ti_session_open(out);
+    if (rc == TI_OK) return TI_OK;
+    snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "no device");
+    ti_error_set(TI_E_DEVICE, "no calculator on the usb transport: %s", detail);
+    return TI_E_DEVICE;
 }
 
 /* Keeps the link layer's own words when it has any. */
 static void copy_detail(char *dst, size_t cap, const char *fallback) {
-    snprintf(dst, cap, "%s", tiu_err.msg[0] ? tiu_err.msg : fallback);
+    snprintf(dst, cap, "%s", ti_err.msg[0] ? ti_err.msg : fallback);
 }
 
 /* Parses every argument before anything is sent: an unknown key must fail
-   without opening a transport.  Returns TIU_OK with *count set, or the usage
+   without opening a transport.  Returns TI_OK with *count set, or the usage
    error with *count untouched - never the count itself, which would collide
-   with the TIU_E_USAGE code of 1. */
+   with the TI_E_USAGE code of 1. */
 static int key_parse(int argc, char **argv, uint8_t codes[][3], int *count) {
     int i, n = 0, only_pos = 0;
 
@@ -117,28 +117,28 @@ static int key_parse(int argc, char **argv, uint8_t codes[][3], int *count) {
         if (!only_pos && !strcmp(t, "--")) { only_pos = 1; continue; }
         if (!only_pos && t[0] == '-' && t[1]) return bad("unknown option: %s", t);
         for (k = 0; k < sizeof key_names / sizeof key_names[0]; k++) {
-            if (tiu_stricmp(t, key_names[k].name) == 0) break;
+            if (ti_stricmp(t, key_names[k].name) == 0) break;
         }
         if (k == sizeof key_names / sizeof key_names[0])
             return bad("unknown key: %s", t);
-        if (n == TIU_KEY_MAX) return bad("more than %d keys in one batch", TIU_KEY_MAX);
+        if (n == TI_KEY_MAX) return bad("more than %d keys in one batch", TI_KEY_MAX);
         memcpy(codes[n], key_names[k].code, 3);
         n++;
     }
     if (n == 0) return bad("no key to press");
     *count = n;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* The two packets of one key event.  Both frames carry the same host service
    id; the event goes out only when the start packet was acknowledged. */
-static int key_send(tiu_session *s, const uint8_t code[3]) {
-    static const uint8_t start[TIU_KEY_START_LEN] = { 0x01, 0x00, 0x00, 0x80 };
-    uint8_t event[TIU_KEY_EVENT_LEN];
+static int key_send(ti_session *s, const uint8_t code[3]) {
+    static const uint8_t start[TI_KEY_START_LEN] = { 0x01, 0x00, 0x00, 0x80 };
+    uint8_t event[TI_KEY_EVENT_LEN];
     int rc;
 
-    rc = tiu_session_call(s, TIU_KEY_SID, start, sizeof start, NULL);
-    if (rc != TIU_OK) return rc;
+    rc = ti_session_call(s, TI_KEY_SID, start, sizeof start, NULL);
+    if (rc != TI_OK) return rc;
 
     memset(event, 0, sizeof event);
     event[4] = 0x08;
@@ -146,63 +146,63 @@ static int key_send(tiu_session *s, const uint8_t code[3]) {
     event[6] = code[0];
     event[8] = code[1];
     event[24] = code[2];
-    return tiu_session_call(s, TIU_KEY_SID, event, sizeof event, NULL);
+    return ti_session_call(s, TI_KEY_SID, event, sizeof event, NULL);
 }
 
-int tiu_cmd_dev_key(int argc, char **argv) {
-    uint8_t codes[TIU_KEY_MAX][3];
-    tiu_session *s = NULL;
-    tiu_dev_info info;
-    tiu_json j;
-    char detail[TIU_ERRMSG];
+int ti_cmd_dev_key(int argc, char **argv) {
+    uint8_t codes[TI_KEY_MAX][3];
+    ti_session *s = NULL;
+    ti_dev_info info;
+    ti_json j;
+    char detail[TI_ERRMSG];
     int rc, n, i;
 
     rc = key_parse(argc, argv, codes, &n);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
-    if (tiu_g.dry_run) {
+    if (ti_g.dry_run) {
         fprintf(stderr, "ti: would send %d key event%s to the calculator\n",
                 n, n == 1 ? "" : "s");
-        if (tiu_g.json) {
-            tiu_json_init(&j);
-            tiu_json_obj_open(&j);
-            tiu_json_key(&j, "keys");
-            tiu_json_uint(&j, (uint64_t)n);
-            tiu_json_key(&j, "dry_run");
-            tiu_json_bool(&j, true);
-            tiu_json_obj_close(&j);
-            printf("%s\n", tiu_json_text(&j));
-            tiu_json_free(&j);
+        if (ti_g.json) {
+            ti_json_init(&j);
+            ti_json_obj_open(&j);
+            ti_json_key(&j, "keys");
+            ti_json_uint(&j, (uint64_t)n);
+            ti_json_key(&j, "dry_run");
+            ti_json_bool(&j, true);
+            ti_json_obj_close(&j);
+            printf("%s\n", ti_json_text(&j));
+            ti_json_free(&j);
         }
-        return TIU_OK;
+        return TI_OK;
     }
 
     rc = dev_open(&s);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
     /* Only the normal OS has keys to press; the descriptor read also proves
        the link carries service traffic before the keypad service is touched. */
     memset(&info, 0, sizeof info);
-    rc = tiu_session_info(s, &info);
-    if (rc != TIU_OK) {
-        char why[TIU_ERRMSG];
+    rc = ti_session_info(s, &info);
+    if (rc != TI_OK) {
+        char why[TI_ERRMSG];
         copy_detail(why, sizeof why, "no descriptor");
-        tiu_session_close(s);
-        tiu_error_set(TIU_E_DEVICE, "cannot read the device descriptor: %s", why);
-        return TIU_E_DEVICE;
+        ti_session_close(s);
+        ti_error_set(TI_E_DEVICE, "cannot read the device descriptor: %s", why);
+        return TI_E_DEVICE;
     }
     if (info.run_level != 2) {
-        tiu_session_close(s);
-        tiu_error_set(TIU_E_DEVICE,
+        ti_session_close(s);
+        ti_error_set(TI_E_DEVICE,
                       "the calculator is at run level %u, not the normal OS; "
                       "keypad injection needs the home screen", (unsigned)info.run_level);
-        return TIU_E_DEVICE;
+        return TI_E_DEVICE;
     }
 
     for (i = 0; i < n; i++) {
         rc = key_send(s, codes[i]);
-        if (rc != TIU_OK) {
-            tiu_progress("sent %d of %d key event%s before the calculator stopped answering",
+        if (rc != TI_OK) {
+            ti_progress("sent %d of %d key event%s before the calculator stopped answering",
                          i, n, n == 1 ? "" : "s");
             break;
         }
@@ -210,26 +210,26 @@ int tiu_cmd_dev_key(int argc, char **argv) {
 
     /* The first failure is the answer, and it is kept out before the close:
        a failing disconnect wipes the error message. */
-    if (rc != TIU_OK) copy_detail(detail, sizeof detail, "the calculator refused the key");
-    tiu_session_close(s);
+    if (rc != TI_OK) copy_detail(detail, sizeof detail, "the calculator refused the key");
+    ti_session_close(s);
     s = NULL;
-    if (rc != TIU_OK) {
-        tiu_error_set(rc, "keypad injection stopped: %s", detail);
+    if (rc != TI_OK) {
+        ti_error_set(rc, "keypad injection stopped: %s", detail);
         return rc;
     }
 
-    if (tiu_g.json) {
-        tiu_json_init(&j);
-        tiu_json_obj_open(&j);
-        tiu_json_key(&j, "keys");
-        tiu_json_uint(&j, (uint64_t)n);
-        tiu_json_key(&j, "dry_run");
-        tiu_json_bool(&j, false);
-        tiu_json_obj_close(&j);
-        printf("%s\n", tiu_json_text(&j));
-        tiu_json_free(&j);
+    if (ti_g.json) {
+        ti_json_init(&j);
+        ti_json_obj_open(&j);
+        ti_json_key(&j, "keys");
+        ti_json_uint(&j, (uint64_t)n);
+        ti_json_key(&j, "dry_run");
+        ti_json_bool(&j, false);
+        ti_json_obj_close(&j);
+        printf("%s\n", ti_json_text(&j));
+        ti_json_free(&j);
     } else {
         printf("sent %d key event%s\n", n, n == 1 ? "" : "s");
     }
-    return TIU_OK;
+    return TI_OK;
 }

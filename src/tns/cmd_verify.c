@@ -16,9 +16,9 @@
 #include <string.h>
 
 /* Defined in cmd_info.c; the tns group owns no header in this task. */
-int  tiu_tns_cmd_json_head(tiu_json *j, const char *file, tiu_kind kind, const tiu_zip *z);
-void tiu_tns_cmd_json_entries(tiu_json *j, const tiu_zip *z, long only);
-int  tiu_tns_cmd_json_flush(tiu_json *j);
+int  ti_tns_cmd_json_head(ti_json *j, const char *file, ti_kind kind, const ti_zip *z);
+void ti_tns_cmd_json_entries(ti_json *j, const ti_zip *z, long only);
+int  ti_tns_cmd_json_flush(ti_json *j);
 
 #define EOCD_LEN 22
 
@@ -34,10 +34,10 @@ static int problems_add(problems *p, const char *fmt, ...) {
 
     if (p->n == p->cap) {
         size_t cap = p->cap ? p->cap * 2 : 8;
-        char **grown = tiu_realloc(p->msg, cap * sizeof *grown);
+        char **grown = ti_realloc(p->msg, cap * sizeof *grown);
         if (!grown) {
-            tiu_error_set(TIU_E_IO, "out of memory");
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "out of memory");
+            return TI_E_IO;
         }
         p->msg = grown;
         p->cap = cap;
@@ -45,20 +45,20 @@ static int problems_add(problems *p, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
-    copy = tiu_strdup(text);
+    copy = ti_strdup(text);
     if (!copy) {
-        tiu_error_set(TIU_E_IO, "out of memory");
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "out of memory");
+        return TI_E_IO;
     }
     p->msg[p->n++] = copy;
-    return TIU_OK;
+    return TI_OK;
 }
 
 static void problems_free(problems *p) {
     size_t i;
 
-    for (i = 0; i < p->n; i++) tiu_free(p->msg[i]);
-    tiu_free(p->msg);
+    for (i = 0; i < p->n; i++) ti_free(p->msg[i]);
+    ti_free(p->msg);
     p->msg = NULL;
     p->n = 0;
     p->cap = 0;
@@ -75,9 +75,9 @@ static long find_eocd(const uint8_t *data, size_t size, uint16_t *total, uint32_
     for (off = size - EOCD_LEN;; off--) {
         const uint8_t *p = data + off;
         if (!memcmp(p, "TIPD", 4) || (p[0] == 'P' && p[1] == 'K' && p[2] == 5 && p[3] == 6)) {
-            *total = tiu_rd16le(p + 10);
-            *cd_size = tiu_rd32le(p + 12);
-            *cd_off = tiu_rd32le(p + 16);
+            *total = ti_rd16le(p + 10);
+            *cd_size = ti_rd32le(p + 12);
+            *cd_off = ti_rd32le(p + 16);
             return (long)off;
         }
         if (off == 0) break;
@@ -87,23 +87,23 @@ static long find_eocd(const uint8_t *data, size_t size, uint16_t *total, uint32_
 
 /* Inflate cap when the header leaves uncompressed_size at zero. A deflate
    stream cannot expand more than 1032 times. */
-static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
+static size_t plain_limit(const ti_zip_entry *e, size_t stored) {
     if (e->usize) return (size_t)e->usize;
     if (stored > ((size_t)-1 - 65536) / 1032) return (size_t)-1;
     return stored * 1032 + 65536;
 }
 
-static void check_entry(const tiu_zip *z, const tiu_zip_entry *e, size_t idx, size_t size,
+static void check_entry(const ti_zip *z, const ti_zip_entry *e, size_t idx, size_t size,
                         problems *p) {
-    tiu_buf raw, plain;
+    ti_buf raw, plain;
     const uint8_t *bytes = NULL;
     const char *how = "stored bytes";
     size_t nbytes = 0;
     uint32_t got;
     int rc;
 
-    tiu_buf_init(&raw);
-    tiu_buf_init(&plain);
+    ti_buf_init(&raw);
+    ti_buf_init(&plain);
     if (e->data_off > (uint64_t)size) {
         problems_add(p, "entry %zu (%s): payload starts at %llu, past the %zu-byte file", idx,
                      e->name, (unsigned long long)e->data_off, size);
@@ -118,14 +118,14 @@ static void check_entry(const tiu_zip *z, const tiu_zip_entry *e, size_t idx, si
         problems_add(p, "entry %zu (%s): stored entry holds %u bytes but claims %u", idx, e->name,
                      (unsigned)e->csize, (unsigned)e->usize);
     }
-    rc = tiu_zip_raw(z, e, &raw);
-    if (rc != TIU_OK) {
-        problems_add(p, "entry %zu (%s): %s", idx, e->name, tiu_error_str());
+    rc = ti_zip_raw(z, e, &raw);
+    if (rc != TI_OK) {
+        problems_add(p, "entry %zu (%s): %s", idx, e->name, ti_error_str());
         goto out;
     }
-    rc = tiu_tns_decode_entry(e, &raw, plain_limit(e, raw.len), &plain);
-    if (rc != TIU_OK) {
-        problems_add(p, "entry %zu (%s): %s", idx, e->name, tiu_error_str());
+    rc = ti_tns_decode_entry(e, &raw, plain_limit(e, raw.len), &plain);
+    if (rc != TI_OK) {
+        problems_add(p, "entry %zu (%s): %s", idx, e->name, ti_error_str());
         goto out;
     }
     bytes = plain.data;
@@ -139,26 +139,26 @@ static void check_entry(const tiu_zip *z, const tiu_zip_entry *e, size_t idx, si
                      nbytes, (unsigned long)e->usize);
         goto out;
     }
-    got = tiu_crc32(bytes, nbytes);
+    got = ti_crc32(bytes, nbytes);
     if (got != e->crc32) {
         problems_add(p, "entry %zu (%s): crc32 of the %s is %08x, the header says %08x", idx,
                      e->name, how, (unsigned)got, (unsigned)e->crc32);
     }
 out:
-    tiu_buf_free(&plain);
-    tiu_buf_free(&raw);
+    ti_buf_free(&plain);
+    ti_buf_free(&raw);
 }
 
 static void usage(void) {
     fprintf(stderr, "usage: ti tns verify FILE [--json]\n");
 }
 
-int tiu_cmd_tns_verify(int argc, char **argv) {
+int ti_cmd_tns_verify(int argc, char **argv) {
     const char *file = NULL;
-    bool json = tiu_g.json, opts = true;
-    tiu_buf raw;
-    tiu_zip z;
-    tiu_kind kind;
+    bool json = ti_g.json, opts = true;
+    ti_buf raw;
+    ti_zip z;
+    ti_kind kind;
     bool zopen = false;
     problems pl = { NULL, 0, 0 };
     uint16_t total = 0;
@@ -176,31 +176,31 @@ int tiu_cmd_tns_verify(int argc, char **argv) {
         if (opts && a[0] == '-' && a[1] != '\0') {
             if (!strcmp(a, "--json")) {
                 json = true;
-                tiu_g.json = true;
+                ti_g.json = true;
                 continue;
             }
             usage();
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
         if (npos++) {
             usage();
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
         file = a;
     }
     if (!file) {
         usage();
-        return TIU_E_USAGE;
+        return TI_E_USAGE;
     }
 
-    tiu_buf_init(&raw);
-    rc = tiu_buf_read_file(file, &raw);
-    if (rc != TIU_OK) {
-        tiu_buf_free(&raw);
+    ti_buf_init(&raw);
+    rc = ti_buf_read_file(file, &raw);
+    if (rc != TI_OK) {
+        ti_buf_free(&raw);
         return rc;
     }
-    kind = tiu_container_kind(raw.data, raw.len);
-    if (kind == TIU_KIND_DOCUMENT) {
+    kind = ti_container_kind(raw.data, raw.len);
+    if (kind == TI_KIND_DOCUMENT) {
         eocd = find_eocd(raw.data, raw.len, &total, &cd_size, &cd_off);
         if (eocd < 0) {
             problems_add(&pl, "no end of central directory record (TIPD)");
@@ -212,12 +212,12 @@ int tiu_cmd_tns_verify(int argc, char **argv) {
                 problems_add(&pl, "central directory runs into the end record at %ld", eocd);
             }
         }
-        rc = tiu_zip_open(raw.data, raw.len, &z);
-        if (rc != TIU_OK) {
+        rc = ti_zip_open(raw.data, raw.len, &z);
+        if (rc != TI_OK) {
             /* A missing end record is already reported above; anything else is
                the reader's own reason and belongs in the list too. */
             if (eocd >= 0) {
-                problems_add(&pl, "%s", tiu_error_str()[0] ? tiu_error_str()
+                problems_add(&pl, "%s", ti_error_str()[0] ? ti_error_str()
                                                            : "the ZIP directory is unreadable");
             }
         } else {
@@ -238,37 +238,37 @@ int tiu_cmd_tns_verify(int argc, char **argv) {
     }
 
     if (json) {
-        tiu_json j;
-        tiu_json_init(&j);
-        tiu_json_obj_open(&j);
-        tiu_tns_cmd_json_head(&j, file, kind, zopen ? &z : NULL);
-        tiu_tns_cmd_json_entries(&j, zopen ? &z : NULL, -1);
-        tiu_json_key(&j, "ok");
-        tiu_json_bool(&j, pl.n == 0);
-        tiu_json_key(&j, "problems");
-        tiu_json_arr_open(&j);
-        for (k = 0; k < pl.n; k++) tiu_json_str(&j, pl.msg[k]);
-        tiu_json_arr_close(&j);
-        tiu_json_obj_close(&j);
-        rc = tiu_tns_cmd_json_flush(&j);
-        if (rc == TIU_OK && pl.n) rc = TIU_E_FORMAT;
+        ti_json j;
+        ti_json_init(&j);
+        ti_json_obj_open(&j);
+        ti_tns_cmd_json_head(&j, file, kind, zopen ? &z : NULL);
+        ti_tns_cmd_json_entries(&j, zopen ? &z : NULL, -1);
+        ti_json_key(&j, "ok");
+        ti_json_bool(&j, pl.n == 0);
+        ti_json_key(&j, "problems");
+        ti_json_arr_open(&j);
+        for (k = 0; k < pl.n; k++) ti_json_str(&j, pl.msg[k]);
+        ti_json_arr_close(&j);
+        ti_json_obj_close(&j);
+        rc = ti_tns_cmd_json_flush(&j);
+        if (rc == TI_OK && pl.n) rc = TI_E_FORMAT;
     } else {
         for (k = 0; k < pl.n; k++) fprintf(stderr, "ti: %s\n", pl.msg[k]);
-        if (kind != TIU_KIND_DOCUMENT) {
+        if (kind != TI_KIND_DOCUMENT) {
             printf("%s: %s, not a document container; nothing to verify\n", file,
-                   tiu_kind_name(kind));
-            rc = TIU_OK;
+                   ti_kind_name(kind));
+            rc = TI_OK;
         } else if (pl.n == 0) {
             printf("%s: ok, %zu entries checked\n", file, zopen ? z.count : (size_t)0);
-            rc = TIU_OK;
+            rc = TI_OK;
         } else {
             printf("%s: %zu problem%s found\n", file, pl.n, pl.n == 1 ? "" : "s");
-            rc = TIU_E_FORMAT;
+            rc = TI_E_FORMAT;
         }
     }
-    if (rc == TIU_E_FORMAT) tiu_error_clear();
-    if (zopen) tiu_zip_close(&z);
+    if (rc == TI_E_FORMAT) ti_error_clear();
+    if (zopen) ti_zip_close(&z);
     problems_free(&pl);
-    tiu_buf_free(&raw);
+    ti_buf_free(&raw);
     return rc;
 }

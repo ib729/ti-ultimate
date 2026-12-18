@@ -28,9 +28,9 @@
 #include <unistd.h>
 
 /* commands.h is the parent's to wire; the test declares what it calls. */
-int tiu_cmd_ndless_info(int argc, char **argv);
-int tiu_cmd_ndless_extract(int argc, char **argv);
-int tiu_cmd_ndless_create(int argc, char **argv);
+int ti_cmd_ndless_info(int argc, char **argv);
+int ti_cmd_ndless_extract(int argc, char **argv);
+int ti_cmd_ndless_create(int argc, char **argv);
 
 typedef int (*cmd_fn)(int argc, char **argv);
 
@@ -49,13 +49,13 @@ static void ok_rc(int cond, const char *what, int got, int want) {
     checks++;
     if (!cond) {
         failures++;
-        printf("FAIL  %s (rc %d, want %d: %s)\n", what, got, want, tiu_error_str());
+        printf("FAIL  %s (rc %d, want %d: %s)\n", what, got, want, ti_error_str());
     }
 }
 
 /* ---- fixtures ----------------------------------------------------------- */
 
-#define ZEHN_HDR TIU_NDLESS_ZEHN_HEADER_BYTES
+#define ZEHN_HDR TI_NDLESS_ZEHN_HEADER_BYTES
 
 /* name, author and notice, in the order the flag table below points at. The
    notice holds a control byte: it must be escaped, never emitted. */
@@ -90,23 +90,23 @@ static size_t build_zehn(uint8_t *dst) {
     size_t i;
 
     memset(dst, 0, total);
-    tiu_wr32le(dst + 0, 0x6e68655au);            /* "Zehn" */
-    tiu_wr32le(dst + 4, 1u);
-    tiu_wr32le(dst + 8, (uint32_t)total);
-    tiu_wr32le(dst + 12, RELOC_COUNT);
-    tiu_wr32le(dst + 16, FLAG_COUNT);
-    tiu_wr32le(dst + 20, (uint32_t)EXTRA_BYTES);
-    tiu_wr32le(dst + 24, (uint32_t)total + 64u); /* zero-fill the loader adds */
-    tiu_wr32le(dst + 28, 8u);                    /* entry, inside the payload */
+    ti_wr32le(dst + 0, 0x6e68655au);            /* "Zehn" */
+    ti_wr32le(dst + 4, 1u);
+    ti_wr32le(dst + 8, (uint32_t)total);
+    ti_wr32le(dst + 12, RELOC_COUNT);
+    ti_wr32le(dst + 16, FLAG_COUNT);
+    ti_wr32le(dst + 20, (uint32_t)EXTRA_BYTES);
+    ti_wr32le(dst + 24, (uint32_t)total + 64u); /* zero-fill the loader adds */
+    ti_wr32le(dst + 28, 8u);                    /* entry, inside the payload */
 
     /* relocs: ADD_BASE with value 0, then SET_ZERO(0x14) */
-    tiu_wr32le(dst + RELOCS_OFF, 0x20u << 8);
-    tiu_wr32le(dst + RELOCS_OFF + 4, (0x14u << 8) | 2u);
+    ti_wr32le(dst + RELOCS_OFF, 0x20u << 8);
+    ti_wr32le(dst + RELOCS_OFF + 4, (0x14u << 8) | 2u);
     /* flags: name, author, notice, and a type no reader knows */
-    tiu_wr32le(dst + FLAGS_OFF + 0, (OFF_NAME << 8) | 8u);
-    tiu_wr32le(dst + FLAGS_OFF + 4, (OFF_AUTHOR << 8) | 9u);
-    tiu_wr32le(dst + FLAGS_OFF + 8, (OFF_NOTICE << 8) | 11u);
-    tiu_wr32le(dst + FLAGS_OFF + 12, (0x123456u << 8) | 200u);
+    ti_wr32le(dst + FLAGS_OFF + 0, (OFF_NAME << 8) | 8u);
+    ti_wr32le(dst + FLAGS_OFF + 4, (OFF_AUTHOR << 8) | 9u);
+    ti_wr32le(dst + FLAGS_OFF + 8, (OFF_NOTICE << 8) | 11u);
+    ti_wr32le(dst + FLAGS_OFF + 12, (0x123456u << 8) | 200u);
     memcpy(dst + EXTRA_OFF, EXTRA, EXTRA_BYTES);
     for (i = 0; i < PAYLOAD_LEN; i++) dst[EXEC_OFF + i] = (uint8_t)(0xA0u + i);
     return total;
@@ -179,22 +179,22 @@ static void make_temp(char *out, size_t cap, const char *tag) {
 }
 
 /* The bytes of a file, or an empty buffer when it is not there. */
-static void slurp(const char *path, tiu_buf *out) {
-    tiu_buf_init(out);
+static void slurp(const char *path, ti_buf *out) {
+    ti_buf_init(out);
     if (access(path, F_OK) != 0) return;
-    if (tiu_buf_read_file(path, out) != TIU_OK) {
+    if (ti_buf_read_file(path, out) != TI_OK) {
         printf("FAIL  cannot read %s\n", path);
         exit(1);
     }
 }
 
 static int file_is(const char *path, const void *want, size_t len) {
-    tiu_buf got;
+    ti_buf got;
     int same;
 
     slurp(path, &got);
     same = got.len == len && (len == 0 || memcmp(got.data, want, len) == 0);
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     return same;
 }
 
@@ -215,28 +215,28 @@ static int untouched(const char *path) {
    the diagnosis of a previous one. Progress lines go to stderr and this log
    should stay readable, so the verbs run quiet. */
 static void globals_clear(void) {
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
-    tiu_g.verbose = -1;
-    tiu_error_clear();
+    ti_g.json = false;
+    ti_g.dry_run = false;
+    ti_g.verbose = -1;
+    ti_error_clear();
 }
 
 /* After a run only the options are cleared, so the failure stays readable. */
 static void globals_restore(void) {
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
+    ti_g.json = false;
+    ti_g.dry_run = false;
 }
 
 /* Run one verb with stdout either discarded or borrowed by a temporary file,
    and stderr sent to /dev/null: a case that is expected to be refused must not
    clutter this test's own output. */
-static int run_full(cmd_fn fn, int argc, char **argv, tiu_buf *out) {
+static int run_full(cmd_fn fn, int argc, char **argv, ti_buf *out) {
     FILE *tmp = NULL;
     uint8_t chunk[512];
     size_t got;
     int devnull, sink, saved_out, saved_err, rc;
 
-    if (out != NULL) tiu_buf_init(out);
+    if (out != NULL) ti_buf_init(out);
     globals_clear();
     fflush(stdout);
     fflush(stderr);
@@ -269,7 +269,7 @@ static int run_full(cmd_fn fn, int argc, char **argv, tiu_buf *out) {
             exit(1);
         }
         while ((got = fread(chunk, 1, sizeof chunk, tmp)) > 0) {
-            if (tiu_buf_append(out, chunk, got) != TIU_OK) {
+            if (ti_buf_append(out, chunk, got) != TI_OK) {
                 printf("FAIL  out of memory\n");
                 exit(1);
             }
@@ -283,7 +283,7 @@ static int run_verb(cmd_fn fn, int argc, char **argv) {
     return run_full(fn, argc, argv, NULL);
 }
 
-static int run_capture(cmd_fn fn, int argc, char **argv, tiu_buf *out) {
+static int run_capture(cmd_fn fn, int argc, char **argv, ti_buf *out) {
     return run_full(fn, argc, argv, out);
 }
 
@@ -291,7 +291,7 @@ static int run_capture(cmd_fn fn, int argc, char **argv, tiu_buf *out) {
    goes past b->len so the bytes themselves are unchanged. */
 static char text_buf[8192];
 
-static const char *as_text(const tiu_buf *b) {
+static const char *as_text(const ti_buf *b) {
     size_t n = b->len < sizeof text_buf - 1 ? b->len : sizeof text_buf - 1;
 
     if (n != 0) memcpy(text_buf, b->data, n);
@@ -299,11 +299,11 @@ static const char *as_text(const tiu_buf *b) {
     return text_buf;
 }
 
-static int has(const tiu_buf *b, const char *needle) {
+static int has(const ti_buf *b, const char *needle) {
     return strstr(as_text(b), needle) != NULL;
 }
 
-static int holds_byte(const tiu_buf *b, uint8_t byte) {
+static int holds_byte(const ti_buf *b, uint8_t byte) {
     size_t i;
 
     for (i = 0; i < b->len; i++) {
@@ -312,7 +312,7 @@ static int holds_byte(const tiu_buf *b, uint8_t byte) {
     return 0;
 }
 
-static int same_span(const tiu_buf *b, const void *want, size_t len) {
+static int same_span(const ti_buf *b, const void *want, size_t len) {
     return b->len == len && (len == 0 || memcmp(b->data, want, len) == 0);
 }
 
@@ -503,14 +503,14 @@ static int json_ok(const char *text) {
 /* ---- info --------------------------------------------------------------- */
 
 static void test_info(void) {
-    tiu_buf out;
+    ti_buf out;
     char *argv[3];
     int rc;
 
     argv[0] = zehn_path;
     argv[1] = (char *)"--json";
-    rc = run_capture(tiu_cmd_ndless_info, 2, argv, &out);
-    ok_rc(rc == TIU_OK, "info --json on a bare Zehn succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_info, 2, argv, &out);
+    ok_rc(rc == TI_OK, "info --json on a bare Zehn succeeds", rc, TI_OK);
     ok(json_ok(as_text(&out)), "info --json writes one complete JSON document");
     ok(has(&out, "\"kind\": \"bare-zehn\""), "info --json names the container kind");
     ok(has(&out, "\"compressed\": false"), "info --json reports the compression flag");
@@ -519,52 +519,52 @@ static void test_info(void) {
     ok(has(&out, "\"notice\": \"no \\\\x01 warranty\""),
        "info --json escapes the control byte in the notice");
     ok(has(&out, "\"size_bytes\""), "info --json reports the total size");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     /* The same facts as text, with no raw control byte in sight. */
-    rc = run_capture(tiu_cmd_ndless_info, 1, argv, &out);
-    ok_rc(rc == TIU_OK, "info on a bare Zehn succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_info, 1, argv, &out);
+    ok_rc(rc == TI_OK, "info on a bare Zehn succeeds", rc, TI_OK);
     ok(has(&out, "bare-zehn"), "info names the container kind");
     ok(has(&out, "\\x01"), "info escapes a non-printable byte as \\xHH");
     ok(!holds_byte(&out, 0x01), "info emits no raw control byte");
     ok(has(&out, "no warranty") == 0, "info does not invent text the image lacks");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     /* "-" is stdin. */
     stdin_from(zehn_path);
     argv[0] = (char *)"-";
-    rc = run_capture(tiu_cmd_ndless_info, 2, argv, &out);
-    ok_rc(rc == TIU_OK, "info - reads the program from stdin", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_info, 2, argv, &out);
+    ok_rc(rc == TI_OK, "info - reads the program from stdin", rc, TI_OK);
     ok(has(&out, "\"file\": \"stdin\""), "info names stdin instead of printing a dash");
     ok(json_ok(as_text(&out)), "the stdin document parses too");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
     stdin_restore();
 
     /* A pre-Zehn program is valid input with nothing to describe. */
     argv[0] = legacy_path;
-    rc = run_capture(tiu_cmd_ndless_info, 2, argv, &out);
-    ok_rc(rc == TIU_OK, "info --json on a legacy PRG succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_info, 2, argv, &out);
+    ok_rc(rc == TI_OK, "info --json on a legacy PRG succeeds", rc, TI_OK);
     ok(json_ok(as_text(&out)), "the legacy PRG document parses");
     ok(has(&out, "\"kind\": \"legacy-prg\""), "info names a pre-Zehn program");
     ok(has(&out, "stored_bytes") == 0, "a legacy PRG reports no header facts it lacks");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     /* Refusals: nothing to describe, no such option, not a native program. */
-    rc = run_verb(tiu_cmd_ndless_info, 0, NULL);
-    ok_rc(rc == TIU_E_USAGE, "info with no argument is a usage error", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_info, 0, NULL);
+    ok_rc(rc == TI_E_USAGE, "info with no argument is a usage error", rc, TI_E_USAGE);
     argv[0] = (char *)"--bogus";
-    rc = run_verb(tiu_cmd_ndless_info, 1, argv);
-    ok_rc(rc == TIU_E_USAGE, "info refuses an unknown option", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_info, 1, argv);
+    ok_rc(rc == TI_E_USAGE, "info refuses an unknown option", rc, TI_E_USAGE);
     argv[0] = elf_path;
-    rc = run_verb(tiu_cmd_ndless_info, 1, argv);
-    ok_rc(rc == TIU_E_FORMAT, "info refuses a file that is not a native program",
-          rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_info, 1, argv);
+    ok_rc(rc == TI_E_FORMAT, "info refuses a file that is not a native program",
+          rc, TI_E_FORMAT);
 }
 
 /* ---- create and extract ------------------------------------------------- */
 
 static void test_round_trip(void) {
-    tiu_buf out;
+    ti_buf out;
     uint8_t want[512];
     size_t want_len = expected_wrap(want);
     char *argv[6];
@@ -575,24 +575,24 @@ static void test_round_trip(void) {
     argv[2] = stub_path;
     argv[3] = (char *)"-o";
     argv[4] = wrap_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_OK, "create wraps a bare Zehn behind the stub", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_OK, "create wraps a bare Zehn behind the stub", rc, TI_OK);
     ok(file_is(wrap_path, want, want_len), "create writes the stub followed by the image");
     {
-        tiu_ndless_image img;
+        ti_ndless_image img;
 
         slurp(wrap_path, &out);
-        ok(tiu_ndless_parse(out.data, out.len, &img) == TIU_OK &&
-           img.kind == TIU_NDLESS_PRG_ZEHN && img.zehn_offset == STUB_BYTES,
+        ok(ti_ndless_parse(out.data, out.len, &img) == TI_OK &&
+           img.kind == TI_NDLESS_PRG_ZEHN && img.zehn_offset == STUB_BYTES,
            "the wrapped file reads back as prg-zehn at the stub boundary");
-        tiu_buf_free(&out);
+        ti_buf_free(&out);
     }
 
     argv[0] = wrap_path;
     argv[1] = (char *)"-o";
     argv[2] = out_path;
-    rc = run_verb(tiu_cmd_ndless_extract, 3, argv);
-    ok_rc(rc == TIU_OK, "extract unwraps the program", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_extract, 3, argv);
+    ok_rc(rc == TI_OK, "extract unwraps the program", rc, TI_OK);
     ok(file_is(out_path, zehn, ZEHN_BYTES), "extract(create(zehn, stub)) is the Zehn itself");
 
     /* And the other way round: wrapping what extract wrote reproduces the
@@ -602,14 +602,14 @@ static void test_round_trip(void) {
     argv[2] = stub_path;
     argv[3] = (char *)"-o";
     argv[4] = second_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_OK, "create of the extracted image succeeds", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_OK, "create of the extracted image succeeds", rc, TI_OK);
     ok(file_is(second_path, want, want_len), "create(extract(wrapped), stub) is the program again");
     ok(file_is(wrap_path, want, want_len), "the first wrap was left as create wrote it");
 }
 
 static void test_extract_refusals(void) {
-    tiu_buf wrapped;
+    ti_buf wrapped;
     uint8_t cut[512];
     char *argv[6];
     int rc;
@@ -618,13 +618,13 @@ static void test_extract_refusals(void) {
     argv[0] = zehn_path;
     argv[1] = (char *)"-o";
     argv[2] = out_path;
-    rc = run_verb(tiu_cmd_ndless_extract, 3, argv);
-    ok_rc(rc == TIU_E_FORMAT, "extract refuses a bare Zehn", rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_extract, 3, argv);
+    ok_rc(rc == TI_E_FORMAT, "extract refuses a bare Zehn", rc, TI_E_FORMAT);
     ok(untouched(out_path), "a refused extract leaves the destination alone");
 
     argv[0] = legacy_path;
-    rc = run_verb(tiu_cmd_ndless_extract, 3, argv);
-    ok_rc(rc == TIU_E_FORMAT, "extract refuses a legacy PRG", rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_extract, 3, argv);
+    ok_rc(rc == TI_E_FORMAT, "extract refuses a legacy PRG", rc, TI_E_FORMAT);
     ok(untouched(out_path), "the legacy refusal leaves the destination alone");
 
     /* Four bytes short: the declared file_size no longer fits. */
@@ -634,25 +634,25 @@ static void test_extract_refusals(void) {
         memcpy(cut, wrapped.data, wrapped.len - 4);
         write_file(short_path, cut, wrapped.len - 4);
     }
-    tiu_buf_free(&wrapped);
+    ti_buf_free(&wrapped);
     argv[0] = short_path;
-    rc = run_verb(tiu_cmd_ndless_extract, 3, argv);
-    ok_rc(rc == TIU_E_FORMAT, "extract refuses a truncated program", rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_extract, 3, argv);
+    ok_rc(rc == TI_E_FORMAT, "extract refuses a truncated program", rc, TI_E_FORMAT);
     ok(untouched(out_path), "the truncation refusal leaves the destination alone");
 
-    rc = run_verb(tiu_cmd_ndless_extract, 1, argv);
-    ok_rc(rc == TIU_E_USAGE, "extract without -o is a usage error", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_extract, 1, argv);
+    ok_rc(rc == TI_E_USAGE, "extract without -o is a usage error", rc, TI_E_USAGE);
 
     argv[0] = wrap_path;
     argv[1] = (char *)"-o";
     argv[2] = (char *)"-";
     argv[3] = (char *)"--json";
-    rc = run_verb(tiu_cmd_ndless_extract, 4, argv);
-    ok_rc(rc == TIU_E_USAGE, "--json cannot share stdout with the image", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_extract, 4, argv);
+    ok_rc(rc == TI_E_USAGE, "--json cannot share stdout with the image", rc, TI_E_USAGE);
 }
 
 static void test_create_refusals(void) {
-    static uint8_t big[TIU_NDLESS_ZEHN_OFFSET_MAX + 8u];
+    static uint8_t big[TI_NDLESS_ZEHN_OFFSET_MAX + 8u];
     static uint8_t pair[16];
     uint8_t tiny[8];
     char *argv[6];
@@ -665,9 +665,9 @@ static void test_create_refusals(void) {
     argv[2] = stub_path;
     argv[3] = (char *)"-o";
     argv[4] = out_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses an ELF", rc, TIU_E_FORMAT);
-    ok(strstr(tiu_error_str(), "ELF") != NULL, "the ELF refusal says what was handed over");
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses an ELF", rc, TI_E_FORMAT);
+    ok(strstr(ti_error_str(), "ELF") != NULL, "the ELF refusal says what was handed over");
     ok(untouched(out_path), "the ELF refusal writes nothing");
 
     /* Stubs the loader could not resolve the image from. */
@@ -675,57 +675,57 @@ static void test_create_refusals(void) {
     write_file(stub_bad_path, tiny, 4);
     argv[0] = zehn_path;
     argv[2] = stub_bad_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses a stub of four bytes", rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses a stub of four bytes", rc, TI_E_FORMAT);
 
     tiny[4] = 0x11;
     write_file(stub_bad_path, tiny, 5);
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses a stub that is not a word multiple",
-          rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses a stub that is not a word multiple",
+          rc, TI_E_FORMAT);
 
     memset(big, 0x11, sizeof big);
     big[0] = 'P'; big[1] = 'R'; big[2] = 'G'; big[3] = '\0';
     write_file(stub_bad_path, big, sizeof big);
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses a stub past the loader's scan window",
-          rc, TIU_E_FORMAT);
-    ok(strstr(tiu_error_str(), "window") != NULL, "the window refusal says why");
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses a stub past the loader's scan window",
+          rc, TI_E_FORMAT);
+    ok(strstr(ti_error_str(), "window") != NULL, "the window refusal says why");
 
     memset(pair, 0x33, sizeof pair);
     pair[0] = 'P'; pair[1] = 'R'; pair[2] = 'G'; pair[3] = '\0';
     memcpy(pair + 4, "Zehn", 4);
-    tiu_wr32le(pair + 8, 1u);
+    ti_wr32le(pair + 8, 1u);
     write_file(stub_bad_path, pair, sizeof pair);
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses a stub that already carries a Zehn header",
-          rc, TIU_E_FORMAT);
-    ok(strstr(tiu_error_str(), "already") != NULL, "the pair refusal says what it found");
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses a stub that already carries a Zehn header",
+          rc, TI_E_FORMAT);
+    ok(strstr(ti_error_str(), "already") != NULL, "the pair refusal says what it found");
 
     memset(pair, 0x5A, 8);
     write_file(stub_bad_path, pair, 8);
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses a stub with no PRG signature", rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses a stub with no PRG signature", rc, TI_E_FORMAT);
 
     /* A wrapped program is not the bare Zehn create takes. */
     argv[0] = wrap_path;
     argv[2] = stub_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_FORMAT, "create refuses an already wrapped program", rc, TIU_E_FORMAT);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_FORMAT, "create refuses an already wrapped program", rc, TI_E_FORMAT);
     ok(untouched(out_path), "no refusal above wrote to the destination");
 
     argv[0] = zehn_path;
-    rc = run_verb(tiu_cmd_ndless_create, 1, argv);
-    ok_rc(rc == TIU_E_USAGE, "create without --stub and -o is a usage error", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_create, 1, argv);
+    ok_rc(rc == TI_E_USAGE, "create without --stub and -o is a usage error", rc, TI_E_USAGE);
     argv[1] = (char *)"--stub";
     argv[2] = stub_path;
-    rc = run_verb(tiu_cmd_ndless_create, 3, argv);
-    ok_rc(rc == TIU_E_USAGE, "create without -o is a usage error", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_create, 3, argv);
+    ok_rc(rc == TI_E_USAGE, "create without -o is a usage error", rc, TI_E_USAGE);
     argv[3] = (char *)"-o";
     argv[4] = out_path;
     argv[5] = (char *)"--bogus";
-    rc = run_verb(tiu_cmd_ndless_create, 6, argv);
-    ok_rc(rc == TIU_E_USAGE, "create refuses an unknown option", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_create, 6, argv);
+    ok_rc(rc == TI_E_USAGE, "create refuses an unknown option", rc, TI_E_USAGE);
     ok(untouched(out_path), "the usage refusals wrote nothing");
 }
 
@@ -744,14 +744,14 @@ static void test_clobber_and_dry_run(void) {
     argv[0] = wrap_path;
     argv[1] = (char *)"-o";
     argv[2] = out_path;
-    rc = run_verb(tiu_cmd_ndless_extract, 3, argv);
-    ok_rc(rc == TIU_E_USAGE, "extract refuses to replace a file without -f", rc, TIU_E_USAGE);
-    ok(strstr(tiu_error_str(), "-f") != NULL, "the refusal names the flag to pass instead");
+    rc = run_verb(ti_cmd_ndless_extract, 3, argv);
+    ok_rc(rc == TI_E_USAGE, "extract refuses to replace a file without -f", rc, TI_E_USAGE);
+    ok(strstr(ti_error_str(), "-f") != NULL, "the refusal names the flag to pass instead");
     ok(untouched(out_path), "the existing file survives the refusal");
 
     argv[3] = (char *)"-f";
-    rc = run_verb(tiu_cmd_ndless_extract, 4, argv);
-    ok_rc(rc == TIU_OK, "extract -f replaces the file", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_extract, 4, argv);
+    ok_rc(rc == TI_OK, "extract -f replaces the file", rc, TI_OK);
     ok(file_is(out_path, zehn, ZEHN_BYTES), "the replaced file is the Zehn image");
 
     seed_file(out_path);
@@ -760,12 +760,12 @@ static void test_clobber_and_dry_run(void) {
     argv[2] = stub_path;
     argv[3] = (char *)"-o";
     argv[4] = out_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_E_USAGE, "create refuses to replace a file without -f", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_E_USAGE, "create refuses to replace a file without -f", rc, TI_E_USAGE);
     ok(untouched(out_path), "create leaves the existing file alone");
     argv[5] = (char *)"-f";
-    rc = run_verb(tiu_cmd_ndless_create, 6, argv);
-    ok_rc(rc == TIU_OK, "create -f replaces the file", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_create, 6, argv);
+    ok_rc(rc == TI_OK, "create -f replaces the file", rc, TI_OK);
     ok(file_is(out_path, want, want_len), "the replaced file is the wrapped program");
 
     /* -n is a successful run that changes nothing, and it never prompts. */
@@ -774,8 +774,8 @@ static void test_clobber_and_dry_run(void) {
     argv[1] = (char *)"-o";
     argv[2] = out_path;
     argv[3] = (char *)"-n";
-    rc = run_verb(tiu_cmd_ndless_extract, 4, argv);
-    ok_rc(rc == TIU_OK, "extract -n exits 0", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_extract, 4, argv);
+    ok_rc(rc == TI_OK, "extract -n exits 0", rc, TI_OK);
     ok(untouched(out_path), "extract -n left the existing file alone");
 
     unlink(out_path);
@@ -785,8 +785,8 @@ static void test_clobber_and_dry_run(void) {
     argv[3] = (char *)"-o";
     argv[4] = out_path;
     argv[5] = (char *)"-n";
-    rc = run_verb(tiu_cmd_ndless_create, 6, argv);
-    ok_rc(rc == TIU_OK, "create -n exits 0", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_create, 6, argv);
+    ok_rc(rc == TI_OK, "create -n exits 0", rc, TI_OK);
     ok(access(out_path, F_OK) != 0, "create -n wrote nothing at all");
 
     stdin_restore();
@@ -797,7 +797,7 @@ static void test_clobber_and_dry_run(void) {
 static void test_stdio(void) {
     uint8_t want[512];
     size_t want_len = expected_wrap(want);
-    tiu_buf out;
+    ti_buf out;
     char *argv[8];
     char needle[64];
     int rc;
@@ -805,20 +805,20 @@ static void test_stdio(void) {
     argv[0] = wrap_path;
     argv[1] = (char *)"-o";
     argv[2] = (char *)"-";
-    rc = run_capture(tiu_cmd_ndless_extract, 3, argv, &out);
-    ok_rc(rc == TIU_OK, "extract -o - succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_extract, 3, argv, &out);
+    ok_rc(rc == TI_OK, "extract -o - succeeds", rc, TI_OK);
     ok(same_span(&out, zehn, ZEHN_BYTES), "extract -o - puts the image on stdout");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     argv[0] = zehn_path;
     argv[1] = (char *)"--stub";
     argv[2] = stub_path;
     argv[3] = (char *)"-o";
     argv[4] = (char *)"-";
-    rc = run_capture(tiu_cmd_ndless_create, 5, argv, &out);
-    ok_rc(rc == TIU_OK, "create -o - succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_create, 5, argv, &out);
+    ok_rc(rc == TI_OK, "create -o - succeeds", rc, TI_OK);
     ok(same_span(&out, want, want_len), "create -o - puts the program on stdout");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     /* The image may be read from stdin, which is what a pipeline looks like. */
     unlink(out_path);
@@ -826,8 +826,8 @@ static void test_stdio(void) {
     argv[0] = (char *)"-";
     argv[3] = (char *)"-o";
     argv[4] = out_path;
-    rc = run_verb(tiu_cmd_ndless_create, 5, argv);
-    ok_rc(rc == TIU_OK, "create reads the image from stdin", rc, TIU_OK);
+    rc = run_verb(ti_cmd_ndless_create, 5, argv);
+    ok_rc(rc == TI_OK, "create reads the image from stdin", rc, TI_OK);
     ok(file_is(out_path, want, want_len), "the program built from stdin is the same program");
     stdin_restore();
 
@@ -837,8 +837,8 @@ static void test_stdio(void) {
     argv[1] = (char *)"-o";
     argv[2] = out_path;
     argv[3] = (char *)"--json";
-    rc = run_capture(tiu_cmd_ndless_extract, 4, argv, &out);
-    ok_rc(rc == TIU_OK, "extract --json succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_extract, 4, argv, &out);
+    ok_rc(rc == TI_OK, "extract --json succeeds", rc, TI_OK);
     ok(json_ok(as_text(&out)), "extract --json writes one complete JSON document");
     snprintf(needle, sizeof needle, "\"zehn_offset\": %u", (unsigned)STUB_BYTES);
     ok(has(&out, needle), "extract --json reports the Zehn offset");
@@ -846,7 +846,7 @@ static void test_stdio(void) {
     ok(has(&out, needle), "extract --json reports how much it wrote");
     ok(has(&out, "\"dry_run\": false"), "extract --json reports a real run");
     ok(file_is(out_path, zehn, ZEHN_BYTES), "the described write really happened");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     unlink(out_path);
     argv[0] = zehn_path;
@@ -855,22 +855,22 @@ static void test_stdio(void) {
     argv[3] = (char *)"-o";
     argv[4] = out_path;
     argv[5] = (char *)"--json";
-    rc = run_capture(tiu_cmd_ndless_create, 6, argv, &out);
-    ok_rc(rc == TIU_OK, "create --json succeeds", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_create, 6, argv, &out);
+    ok_rc(rc == TI_OK, "create --json succeeds", rc, TI_OK);
     ok(json_ok(as_text(&out)), "create --json writes one complete JSON document");
     snprintf(needle, sizeof needle, "\"stub_bytes\": %u", (unsigned)STUB_BYTES);
     ok(has(&out, needle), "create --json reports the stub size");
     snprintf(needle, sizeof needle, "\"zehn_offset\": %u", (unsigned)STUB_BYTES);
     ok(has(&out, needle), "create --json reports where the Zehn lands");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     /* -n with --json reports the run it did not do. */
     argv[6] = (char *)"-n";
-    rc = run_capture(tiu_cmd_ndless_create, 7, argv, &out);
-    ok_rc(rc == TIU_OK, "create --json -n exits 0", rc, TIU_OK);
+    rc = run_capture(ti_cmd_ndless_create, 7, argv, &out);
+    ok_rc(rc == TI_OK, "create --json -n exits 0", rc, TI_OK);
     ok(json_ok(as_text(&out)), "the dry-run document parses");
     ok(has(&out, "\"dry_run\": true"), "the dry-run document says nothing was written");
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 }
 
 /* ---- everything else ---------------------------------------------------- */
@@ -881,17 +881,17 @@ static void test_usage(void) {
 
     argv[0] = (char *)"a";
     argv[1] = (char *)"b";
-    rc = run_verb(tiu_cmd_ndless_extract, 2, argv);
-    ok_rc(rc == TIU_E_USAGE, "extract refuses a second positional argument", rc, TIU_E_USAGE);
-    rc = run_verb(tiu_cmd_ndless_info, 2, argv);
-    ok_rc(rc == TIU_E_USAGE, "info refuses a second positional argument", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_extract, 2, argv);
+    ok_rc(rc == TI_E_USAGE, "extract refuses a second positional argument", rc, TI_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_info, 2, argv);
+    ok_rc(rc == TI_E_USAGE, "info refuses a second positional argument", rc, TI_E_USAGE);
 
     argv[0] = zehn_path;
     argv[1] = (char *)"--output=-";
     argv[2] = (char *)"-o";
     argv[3] = out_path;
-    rc = run_verb(tiu_cmd_ndless_extract, 4, argv);
-    ok_rc(rc == TIU_E_USAGE, "extract refuses an output path given twice", rc, TIU_E_USAGE);
+    rc = run_verb(ti_cmd_ndless_extract, 4, argv);
+    ok_rc(rc == TI_E_USAGE, "extract refuses an output path given twice", rc, TI_E_USAGE);
 }
 
 /* ---- main --------------------------------------------------------------- */

@@ -76,39 +76,39 @@ static void show(const char *tag, const uint8_t *p, size_t n) {
     putchar('\n');
 }
 
-static int encode_of(const void *xml, size_t n, tiu_buf *out) {
-    tiu_buf_init(out);
-    return tiu_tixc_encode(xml, n, out);
+static int encode_of(const void *xml, size_t n, ti_buf *out) {
+    ti_buf_init(out);
+    return ti_tixc_encode(xml, n, out);
 }
 
-static int decode_of(const void *s, size_t n, tiu_buf *out) {
-    tiu_buf_init(out);
-    return tiu_tixc_decode(s, n, out);
+static int decode_of(const void *s, size_t n, ti_buf *out) {
+    ti_buf_init(out);
+    return ti_tixc_decode(s, n, out);
 }
 
 /* encode -> decode -> compare, then check the stream is re-encoded the same. */
 static void rt_doc_n(const char *what, const void *xml, size_t n) {
-    tiu_buf s, back, again;
+    ti_buf s, back, again;
     char label[320];
     size_t i;
     int rc;
 
     snprintf(label, sizeof label, "%s: encode succeeds", what);
     rc = encode_of(xml, n, &s);
-    ok(rc == TIU_OK, label);
-    if (rc != TIU_OK) {
-        printf("      %s\n", tiu_error_str());
-        tiu_buf_free(&s);
+    ok(rc == TI_OK, label);
+    if (rc != TI_OK) {
+        printf("      %s\n", ti_error_str());
+        ti_buf_free(&s);
         return;
     }
     snprintf(label, sizeof label, "%s: decode succeeds", what);
     rc = decode_of(s.data, s.len, &back);
-    ok(rc == TIU_OK, label);
-    if (rc != TIU_OK) {
-        printf("      %s\n", tiu_error_str());
+    ok(rc == TI_OK, label);
+    if (rc != TI_OK) {
+        printf("      %s\n", ti_error_str());
         show("stream", s.data, s.len);
-        tiu_buf_free(&s);
-        tiu_buf_free(&back);
+        ti_buf_free(&s);
+        ti_buf_free(&back);
         return;
     }
     snprintf(label, sizeof label, "%s: decode(encode(x)) == x", what);
@@ -124,12 +124,12 @@ static void rt_doc_n(const char *what, const void *xml, size_t n) {
     }
     snprintf(label, sizeof label, "%s: encode(decode(encode(x))) == encode(x)", what);
     rc = encode_of(back.data, back.len, &again);
-    ok(rc == TIU_OK && again.len == s.len &&
+    ok(rc == TI_OK && again.len == s.len &&
            (s.len == 0 || memcmp(again.data, s.data, s.len) == 0),
        label);
-    tiu_buf_free(&s);
-    tiu_buf_free(&back);
-    tiu_buf_free(&again);
+    ti_buf_free(&s);
+    ti_buf_free(&back);
+    ti_buf_free(&again);
 }
 
 static void rt_doc(const char *what, const char *xml) { rt_doc_n(what, xml, strlen(xml)); }
@@ -138,17 +138,17 @@ static void rt_doc(const char *what, const char *xml) { rt_doc_n(what, xml, strl
    representation unchanged.  When `expect` is given the decoded XML is also
    compared against it. */
 static void rt_stream(const char *what, const char *expect) {
-    tiu_buf x, y, z;
+    ti_buf x, y, z;
     char label[320];
     int rc;
 
     snprintf(label, sizeof label, "%s: decode succeeds", what);
     rc = decode_of(stream, stream_len, &x);
-    ok(rc == TIU_OK, label);
-    if (rc != TIU_OK) {
-        printf("      %s\n", tiu_error_str());
+    ok(rc == TI_OK, label);
+    if (rc != TI_OK) {
+        printf("      %s\n", ti_error_str());
         show("stream", stream, stream_len);
-        tiu_buf_free(&x);
+        ti_buf_free(&x);
         return;
     }
     if (expect) {
@@ -161,42 +161,42 @@ static void rt_stream(const char *what, const char *expect) {
     }
     snprintf(label, sizeof label, "%s: re-encode succeeds", what);
     rc = encode_of(x.data, x.len, &y);
-    ok(rc == TIU_OK, label);
-    if (rc != TIU_OK) {
-        printf("      %s\n", tiu_error_str());
-        tiu_buf_free(&x);
-        tiu_buf_free(&y);
+    ok(rc == TI_OK, label);
+    if (rc != TI_OK) {
+        printf("      %s\n", ti_error_str());
+        ti_buf_free(&x);
+        ti_buf_free(&y);
         return;
     }
     snprintf(label, sizeof label, "%s: decode(encode(decode(y))) == decode(y)", what);
     rc = decode_of(y.data, y.len, &z);
-    ok(rc == TIU_OK && z.len == x.len &&
+    ok(rc == TI_OK && z.len == x.len &&
            (x.len == 0 || memcmp(z.data, x.data, x.len) == 0),
        label);
-    if (rc != TIU_OK) printf("      %s\n", tiu_error_str());
-    tiu_buf_free(&x);
-    tiu_buf_free(&y);
-    tiu_buf_free(&z);
+    if (rc != TI_OK) printf("      %s\n", ti_error_str());
+    ti_buf_free(&x);
+    ti_buf_free(&y);
+    ti_buf_free(&z);
 }
 
 static void decode_fails(const char *what, const void *p, size_t n) {
-    tiu_buf out;
+    ti_buf out;
     char label[320];
     int rc = decode_of(p, n, &out);
     snprintf(label, sizeof label, "%s: rejected", what);
-    ok(rc != TIU_OK, label);
-    if (rc == TIU_OK) show("accepted", out.data, out.len);
-    tiu_buf_free(&out);
+    ok(rc != TI_OK, label);
+    if (rc == TI_OK) show("accepted", out.data, out.len);
+    ti_buf_free(&out);
 }
 
 static void encode_fails_n(const char *what, const void *p, size_t n) {
-    tiu_buf out;
+    ti_buf out;
     char label[320];
     int rc = encode_of(p, n, &out);
     snprintf(label, sizeof label, "%s: rejected", what);
-    ok(rc != TIU_OK, label);
-    if (rc == TIU_OK) show("accepted", out.data, out.len);
-    tiu_buf_free(&out);
+    ok(rc != TI_OK, label);
+    if (rc == TI_OK) show("accepted", out.data, out.len);
+    ti_buf_free(&out);
 }
 
 static void encode_fails(const char *what, const char *xml) {
@@ -290,34 +290,34 @@ static void test_cdata(void) {
 
 /* --------------------------------------------------------------- nesting */
 
-static void build_deep(tiu_buf *b, size_t depth) {
+static void build_deep(ti_buf *b, size_t depth) {
     size_t i;
-    tiu_buf_init(b);
-    tiu_buf_append(b, DECL1, sizeof DECL1 - 1);
-    for (i = 0; i < depth; i++) tiu_buf_append(b, "<d>", 3);
-    tiu_buf_append(b, "x", 1);
-    for (i = 0; i < depth; i++) tiu_buf_append(b, "</d>", 4);
+    ti_buf_init(b);
+    ti_buf_append(b, DECL1, sizeof DECL1 - 1);
+    for (i = 0; i < depth; i++) ti_buf_append(b, "<d>", 3);
+    ti_buf_append(b, "x", 1);
+    for (i = 0; i < depth; i++) ti_buf_append(b, "</d>", 4);
 }
 
 static void test_depth(void) {
-    tiu_buf doc, s, back, again;
+    ti_buf doc, s, back, again;
     size_t i;
 
     build_deep(&doc, 99);
     rt_doc_n("99 deep", doc.data, doc.len);
-    tiu_buf_free(&doc);
+    ti_buf_free(&doc);
 
     build_deep(&doc, 100);
     rt_doc_n("100 deep", doc.data, doc.len);
 
     /* 101 nested elements are refused, not truncated. */
     {
-        tiu_buf deep;
+        ti_buf deep;
         build_deep(&deep, 101);
         encode_fails_n("101 deep", deep.data, deep.len);
-        tiu_buf_free(&deep);
+        ti_buf_free(&deep);
     }
-    tiu_buf_free(&doc);
+    ti_buf_free(&doc);
 
     /* The decoder applies the same cap. */
     clr();
@@ -332,26 +332,26 @@ static void test_depth(void) {
         addb(0x0E);
         addb(99 - i);
     }
-    ok(decode_of(stream, stream_len, &back) == TIU_OK, "100 deep stream decodes");
-    ok(encode_of(back.data, back.len, &s) == TIU_OK, "100 deep stream re-encodes");
-    ok(decode_of(s.data, s.len, &again) == TIU_OK &&
+    ok(decode_of(stream, stream_len, &back) == TI_OK, "100 deep stream decodes");
+    ok(encode_of(back.data, back.len, &s) == TI_OK, "100 deep stream re-encodes");
+    ok(decode_of(s.data, s.len, &again) == TI_OK &&
            again.len == back.len && memcmp(again.data, back.data, back.len) == 0,
        "100 deep stream survives the round trip");
-    tiu_buf_free(&back);
-    tiu_buf_free(&s);
-    tiu_buf_free(&again);
+    ti_buf_free(&back);
+    ti_buf_free(&s);
+    ti_buf_free(&again);
 }
 
-static void build_siblings(tiu_buf *b, size_t count) {
+static void build_siblings(ti_buf *b, size_t count) {
     size_t i;
-    tiu_buf_init(b);
-    tiu_buf_append(b, DECL1, sizeof DECL1 - 1);
-    tiu_buf_append(b, "<doc>", 5);
-    for (i = 0; i < count; i++) tiu_buf_append(b, "<i>x</i>", 8);
-    tiu_buf_append(b, "</doc>", 6);
+    ti_buf_init(b);
+    ti_buf_append(b, DECL1, sizeof DECL1 - 1);
+    ti_buf_append(b, "<doc>", 5);
+    for (i = 0; i < count; i++) ti_buf_append(b, "<i>x</i>", 8);
+    ti_buf_append(b, "</doc>", 6);
 }
 
-static size_t count_pair(const tiu_buf *b, uint8_t x, uint8_t y) {
+static size_t count_pair(const ti_buf *b, uint8_t x, uint8_t y) {
     size_t i, n = 0;
     for (i = 0; i + 1 < b->len; i++) {
         if (b->data[i] == x && b->data[i + 1] == y) n++;
@@ -360,33 +360,33 @@ static size_t count_pair(const tiu_buf *b, uint8_t x, uint8_t y) {
 }
 
 static void test_ids(void) {
-    tiu_buf doc, s;
+    ti_buf doc, s;
 
     /* Ids are handed out per opening tag, so 300 siblings push the closes of
        ids 256..300 over to the literal form: 255 pairs, 45 literal closes,
        and the root close as a pair again. */
     build_siblings(&doc, 300);
     rt_doc_n("300 siblings", doc.data, doc.len);
-    ok(encode_of(doc.data, doc.len, &s) == TIU_OK, "300 siblings: encode succeeds");
+    ok(encode_of(doc.data, doc.len, &s) == TI_OK, "300 siblings: encode succeeds");
     ok(count_pair(&s, '<', '/') == 45,
        "300 siblings: ids 256..300 use the literal close tag");
     ok(count_pair(&s, 0x0E, 0xFF) == 1, "300 siblings: id 255 still fits one byte");
     ok(count_pair(&s, 0x0E, 0x00) == 1, "300 siblings: the root close is a pair");
     ok(s.len == strlen(HDR1) + 5 + 300 * 4 + 255 * 2 + 45 * 4 + 2,
        "300 siblings: stream is header, 255 pairs and 45 literal closes");
-    tiu_buf_free(&s);
-    tiu_buf_free(&doc);
+    ti_buf_free(&s);
+    ti_buf_free(&doc);
 
     /* Id 255 still fits in one byte, so nothing falls back. */
     build_siblings(&doc, 255);
     rt_doc_n("255 siblings", doc.data, doc.len);
-    ok(encode_of(doc.data, doc.len, &s) == TIU_OK, "255 siblings: encode succeeds");
+    ok(encode_of(doc.data, doc.len, &s) == TI_OK, "255 siblings: encode succeeds");
     ok(count_pair(&s, '<', '/') == 0, "255 siblings: every close is a 0x0E pair");
     ok(count_pair(&s, 0x0E, 0xFF) == 1, "255 siblings: id 255 is the last pair id");
     ok(s.len == strlen(HDR1) + 5 + 255 * 4 + 255 * 2 + 2,
        "255 siblings: stream is header plus 255 pairs");
-    tiu_buf_free(&s);
-    tiu_buf_free(&doc);
+    ti_buf_free(&s);
+    ti_buf_free(&doc);
 }
 
 /* --------------------------------------------------------- token streams */
@@ -932,34 +932,34 @@ static void test_bad_documents(void) {
 static void test_bom(void) {
     static const char with_bom[] =
         "\xEF\xBB\xBF" "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><doc/>";
-    tiu_buf s, back;
+    ti_buf s, back;
     int rc = encode_of(with_bom, sizeof with_bom - 1, &s);
-    ok(rc == TIU_OK, "bom: encode succeeds");
-    if (rc != TIU_OK) {
-        printf("      %s\n", tiu_error_str());
+    ok(rc == TI_OK, "bom: encode succeeds");
+    if (rc != TI_OK) {
+        printf("      %s\n", ti_error_str());
         return;
     }
     ok(s.len == strlen(HDR1) + strlen("<doc/>") &&
            memcmp(s.data, HDR1, strlen(HDR1)) == 0,
        "bom: the stream starts at the TIXC marker");
     rc = decode_of(s.data, s.len, &back);
-    ok(rc == TIU_OK && back.len == strlen(DECL1 "<doc/>") &&
+    ok(rc == TI_OK && back.len == strlen(DECL1 "<doc/>") &&
            memcmp(back.data, DECL1 "<doc/>", back.len) == 0,
        "bom: decode returns the document without the BOM");
-    tiu_buf_free(&s);
-    tiu_buf_free(&back);
+    ti_buf_free(&s);
+    ti_buf_free(&back);
 }
 
 /* ------------------------------------------------------------- truncation */
 
 static void test_truncation(void) {
-    tiu_buf doc, s, back, enc, whole;
+    ti_buf doc, s, back, enc, whole;
     size_t i, accepted;
     int rc;
 
     build_siblings(&doc, 4);
-    tiu_buf_append(&doc, "\nend", 4); /* text after the root is legal and round trips */
-    ok(encode_of(doc.data, doc.len, &s) == TIU_OK,
+    ti_buf_append(&doc, "\nend", 4); /* text after the root is legal and round trips */
+    ok(encode_of(doc.data, doc.len, &s) == TI_OK,
        "truncation: the reference stream encodes");
 
     /* Every prefix of a valid stream decodes or fails, never crashes.  A prefix
@@ -968,17 +968,17 @@ static void test_truncation(void) {
     accepted = 0;
     for (i = 0; i <= s.len; i++) {
         rc = decode_of(s.data, i, &back);
-        if (rc == TIU_OK) {
+        if (rc == TI_OK) {
             accepted++;
             ok(back.len <= doc.len &&
                    (back.len == 0 || memcmp(back.data, doc.data, back.len) == 0),
                "truncation: a stream prefix that decodes is a prefix of the document");
         }
-        tiu_buf_free(&back);
+        ti_buf_free(&back);
     }
     ok(accepted >= 1 && accepted < s.len,
        "truncation: some stream prefixes decode and some do not");
-    ok(decode_of(s.data, s.len, &whole) == TIU_OK && whole.len == doc.len &&
+    ok(decode_of(s.data, s.len, &whole) == TI_OK && whole.len == doc.len &&
            memcmp(whole.data, doc.data, doc.len) == 0,
        "truncation: the complete stream decodes to the whole document");
 
@@ -987,53 +987,53 @@ static void test_truncation(void) {
     accepted = 0;
     for (i = 0; i <= doc.len; i++) {
         rc = encode_of(doc.data, i, &enc);
-        if (rc != TIU_OK) {
-            if (i == doc.len) printf("FAIL  truncation: %s\n", tiu_error_str());
-            tiu_buf_free(&enc);
+        if (rc != TI_OK) {
+            if (i == doc.len) printf("FAIL  truncation: %s\n", ti_error_str());
+            ti_buf_free(&enc);
             continue;
         }
         accepted++;
         rc = decode_of(enc.data, enc.len, &back);
-        ok(rc == TIU_OK, "truncation: an accepted document prefix decodes");
-        if (rc == TIU_OK) {
+        ok(rc == TI_OK, "truncation: an accepted document prefix decodes");
+        if (rc == TI_OK) {
             ok(back.len == i && (i == 0 || memcmp(back.data, doc.data, i) == 0),
                "truncation: an accepted document prefix round trips");
         }
-        tiu_buf_free(&enc);
-        tiu_buf_free(&back);
+        ti_buf_free(&enc);
+        ti_buf_free(&back);
     }
     ok(accepted > 1, "truncation: some document prefixes encode");
 
     /* Both entry points must also survive a NULL output buffer. */
-    ok(tiu_tixc_decode(s.data, s.len, NULL) == TIU_E_USAGE,
+    ok(ti_tixc_decode(s.data, s.len, NULL) == TI_E_USAGE,
        "decode: NULL output is a usage error");
-    ok(tiu_tixc_encode(DECL1 "<a/>", strlen(DECL1 "<a/>"), NULL) == TIU_E_USAGE,
+    ok(ti_tixc_encode(DECL1 "<a/>", strlen(DECL1 "<a/>"), NULL) == TI_E_USAGE,
        "encode: NULL output is a usage error");
 
-    tiu_buf_free(&whole);
-    tiu_buf_free(&doc);
-    tiu_buf_free(&s);
+    ti_buf_free(&whole);
+    ti_buf_free(&doc);
+    ti_buf_free(&s);
 }
 
 /* A hostile byte stream fed to the decoder must never crash, whatever it is. */
 static void test_fuzz(void) {
-    tiu_buf doc, s, out;
+    ti_buf doc, s, out;
     size_t i, k;
     static const uint8_t mutations[] = { 0x00, 0x08, 0x0B, 0x0C, 0x0E, 0x0F, 0x7F,
                                          0x80, 0x8F, 0xA3, 0xAF, 0xF1, 0xFF };
     unsigned seed = 12345;
 
     build_siblings(&doc, 3);
-    ok(encode_of(doc.data, doc.len, &s) == TIU_OK, "fuzz: reference stream encodes");
+    ok(encode_of(doc.data, doc.len, &s) == TI_OK, "fuzz: reference stream encodes");
 
     /* Single-byte mutations at every offset. */
     for (i = 0; i < s.len; i++) {
         for (k = 0; k < sizeof mutations; k++) {
             uint8_t old = s.data[i];
             s.data[i] = mutations[k];
-            tiu_buf_init(&out);
-            (void)tiu_tixc_decode(s.data, s.len, &out);
-            tiu_buf_free(&out);
+            ti_buf_init(&out);
+            (void)ti_tixc_decode(s.data, s.len, &out);
+            ti_buf_free(&out);
             s.data[i] = old;
         }
     }
@@ -1043,13 +1043,13 @@ static void test_fuzz(void) {
         size_t n;
         seed = seed * 1103515245u + 12345u;
         n = seed % (s.len + 1);
-        tiu_buf_init(&out);
-        (void)tiu_tixc_decode(s.data, n, &out);
-        tiu_buf_free(&out);
+        ti_buf_init(&out);
+        (void)ti_tixc_decode(s.data, n, &out);
+        ti_buf_free(&out);
     }
     checks++;
-    tiu_buf_free(&s);
-    tiu_buf_free(&doc);
+    ti_buf_free(&s);
+    ti_buf_free(&doc);
 }
 
 int main(void) {

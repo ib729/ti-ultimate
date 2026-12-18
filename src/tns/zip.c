@@ -99,16 +99,16 @@ static bool read_body(const uint8_t *d, size_t size, size_t base, unsigned kind,
 
     if (base > size || size - base < LOCAL_FIXED) return false;
     v->kind           = kind;
-    v->version_needed = tiu_rd16le(d + base + 0);
-    v->flags          = tiu_rd16le(d + base + 2);
-    v->method         = tiu_rd16le(d + base + 4);
-    v->dos_time       = tiu_rd16le(d + base + 6);
-    v->dos_date       = tiu_rd16le(d + base + 8);
-    v->crc32          = tiu_rd32le(d + base + 10);
-    v->csize          = tiu_rd32le(d + base + 14);
-    v->usize          = tiu_rd32le(d + base + 18);
-    v->namelen        = tiu_rd16le(d + base + 22);
-    v->extralen       = tiu_rd16le(d + base + 24);
+    v->version_needed = ti_rd16le(d + base + 0);
+    v->flags          = ti_rd16le(d + base + 2);
+    v->method         = ti_rd16le(d + base + 4);
+    v->dos_time       = ti_rd16le(d + base + 6);
+    v->dos_date       = ti_rd16le(d + base + 8);
+    v->crc32          = ti_rd32le(d + base + 10);
+    v->csize          = ti_rd32le(d + base + 14);
+    v->usize          = ti_rd32le(d + base + 18);
+    v->namelen        = ti_rd16le(d + base + 22);
+    v->extralen       = ti_rd16le(d + base + 24);
     v->name_off       = base + LOCAL_FIXED;
     strings = (uint64_t)v->namelen + (uint64_t)v->extralen;
     if (strings > (uint64_t)(size - v->name_off)) return false;
@@ -223,12 +223,12 @@ static int read_central(const uint8_t *d, size_t size, size_t cd_start, size_t c
                         size_t want, central_view **out, size_t *count) {
     central_view *v = NULL;
     size_t pos = cd_start, n = 0, cap = 0, limit;
-    int rc = TIU_E_FORMAT;
+    int rc = TI_E_FORMAT;
 
     *out = NULL;
     *count = 0;
-    if (cd_start > cd_end || cd_end > size) return TIU_E_FORMAT;
-    if (!at(d, size, cd_start, SIG_CENTRAL, 4)) return TIU_E_FORMAT;
+    if (cd_start > cd_end || cd_end > size) return TI_E_FORMAT;
+    if (!at(d, size, cd_start, SIG_CENTRAL, 4)) return TI_E_FORMAT;
     limit = (cd_end - cd_start) / CENTRAL_FIXED;
 
     while (want == 0 || n < want) {
@@ -237,9 +237,9 @@ static int read_central(const uint8_t *d, size_t size, size_t cd_start, size_t c
 
         if (cd_end - pos < CENTRAL_FIXED) break;
         if (!at(d, size, pos, SIG_CENTRAL, 4)) break;
-        namelen    = tiu_rd16le(d + pos + 28);
-        extralen   = tiu_rd16le(d + pos + 30);
-        commentlen = tiu_rd16le(d + pos + 32);
+        namelen    = ti_rd16le(d + pos + 28);
+        extralen   = ti_rd16le(d + pos + 30);
+        commentlen = ti_rd16le(d + pos + 32);
         reclen = (uint64_t)CENTRAL_FIXED + (uint64_t)namelen + (uint64_t)extralen
                  + (uint64_t)commentlen;
         if (reclen > (uint64_t)(cd_end - pos)) goto done;
@@ -249,24 +249,24 @@ static int read_central(const uint8_t *d, size_t size, size_t cd_start, size_t c
 
             if (next > limit) next = limit;
             if (next <= cap) goto done;              /* no room left: short chain */
-            grown = tiu_realloc(v, next * sizeof *grown);
+            grown = ti_realloc(v, next * sizeof *grown);
             if (!grown) {
-                rc = TIU_E_IO;
+                rc = TI_E_IO;
                 goto done;
             }
             v = grown;
             cap = next;
         }
-        v[n].version_needed = tiu_rd16le(d + pos + 6);
-        v[n].flags          = tiu_rd16le(d + pos + 8);
-        v[n].method         = tiu_rd16le(d + pos + 10);
-        v[n].dos_time       = tiu_rd16le(d + pos + 12);
-        v[n].dos_date       = tiu_rd16le(d + pos + 14);
-        v[n].crc32          = tiu_rd32le(d + pos + 16);
-        v[n].csize          = tiu_rd32le(d + pos + 20);
-        v[n].usize          = tiu_rd32le(d + pos + 24);
+        v[n].version_needed = ti_rd16le(d + pos + 6);
+        v[n].flags          = ti_rd16le(d + pos + 8);
+        v[n].method         = ti_rd16le(d + pos + 10);
+        v[n].dos_time       = ti_rd16le(d + pos + 12);
+        v[n].dos_date       = ti_rd16le(d + pos + 14);
+        v[n].crc32          = ti_rd32le(d + pos + 16);
+        v[n].csize          = ti_rd32le(d + pos + 20);
+        v[n].usize          = ti_rd32le(d + pos + 24);
         v[n].namelen        = namelen;
-        v[n].local_off      = tiu_rd32le(d + pos + 42);
+        v[n].local_off      = ti_rd32le(d + pos + 42);
         v[n].name_off       = pos + CENTRAL_FIXED;
         n++;
         pos += (size_t)reclen;
@@ -275,26 +275,26 @@ static int read_central(const uint8_t *d, size_t size, size_t cd_start, size_t c
     if ((want != 0 && n != want) || n == 0) goto done;
     *out = v;
     *count = n;
-    return TIU_OK;
+    return TI_OK;
 
 done:
-    tiu_free(v);
+    ti_free(v);
     return rc;
 }
 
-/* Try one trailer candidate at eocd_off. Returns TIU_E_FORMAT when this is not
+/* Try one trailer candidate at eocd_off. Returns TI_E_FORMAT when this is not
    a usable trailer, so the caller can look further down the file. */
 static int try_trailer(const uint8_t *d, size_t size, size_t eocd_off, central_view **recs,
                        size_t *count, size_t *cd_start_out) {
-    size_t cd_size = tiu_rd32le(d + eocd_off + 12);
-    size_t cd_off  = tiu_rd32le(d + eocd_off + 16);
-    size_t comment = tiu_rd16le(d + eocd_off + 20);
-    size_t want    = tiu_rd16le(d + eocd_off + 10);
+    size_t cd_size = ti_rd32le(d + eocd_off + 12);
+    size_t cd_off  = ti_rd32le(d + eocd_off + 16);
+    size_t comment = ti_rd16le(d + eocd_off + 20);
+    size_t want    = ti_rd16le(d + eocd_off + 10);
     size_t cand[4];
     size_t ncand = 0, i;
     int rc;
 
-    if (comment > size - eocd_off - EOCD_LEN) return TIU_E_FORMAT;
+    if (comment > size - eocd_off - EOCD_LEN) return TI_E_FORMAT;
     /* In TI geometry the directory ends exactly where the trailer starts, so
        the declared size points at it without trusting the declared offset. */
     if (cd_size <= eocd_off) cand[ncand++] = eocd_off - cd_size;
@@ -304,43 +304,43 @@ static int try_trailer(const uint8_t *d, size_t size, size_t eocd_off, central_v
 
     for (i = 0; i < ncand; i++) {
         rc = read_central(d, size, cand[i], eocd_off, want, recs, count);
-        if (rc == TIU_OK) {
+        if (rc == TI_OK) {
             *cd_start_out = cand[i];
-            return TIU_OK;
+            return TI_OK;
         }
-        if (rc != TIU_E_FORMAT) return rc;
+        if (rc != TI_E_FORMAT) return rc;
     }
     /* Last resort: a directory signature anywhere before the trailer. */
     for (i = 0; i + CENTRAL_FIXED <= eocd_off; i++) {
         if (!at(d, size, i, SIG_CENTRAL, 4)) continue;
         rc = read_central(d, size, i, eocd_off, want, recs, count);
-        if (rc == TIU_OK) {
+        if (rc == TI_OK) {
             *cd_start_out = i;
-            return TIU_OK;
+            return TI_OK;
         }
-        if (rc != TIU_E_FORMAT) return rc;
+        if (rc != TI_E_FORMAT) return rc;
     }
-    return TIU_E_FORMAT;
+    return TI_E_FORMAT;
 }
 
 /* One entry's fields. The central record wins; the local header fills in what
    a writer left blank, because real containers carry zeros there. */
 static int fill_entry(const uint8_t *d, size_t size, size_t cd_start, const central_view *c,
-                      const local_view *l, tiu_zip_entry *e, size_t index) {
+                      const local_view *l, ti_zip_entry *e, size_t index) {
     uint64_t end;
 
     if (c->namelen == 0) {
-        tiu_error_set(TIU_E_FORMAT, "zip: entry %zu has an empty name", index);
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "zip: entry %zu has an empty name", index);
+        return TI_E_FORMAT;
     }
-    if (c->namelen >= TIU_ZIP_NAME) {
-        tiu_error_set(TIU_E_FORMAT, "zip: entry %zu has a %u-byte name, the limit is %u",
-                      index, (unsigned)c->namelen, (unsigned)(TIU_ZIP_NAME - 1));
-        return TIU_E_FORMAT;
+    if (c->namelen >= TI_ZIP_NAME) {
+        ti_error_set(TI_E_FORMAT, "zip: entry %zu has a %u-byte name, the limit is %u",
+                      index, (unsigned)c->namelen, (unsigned)(TI_ZIP_NAME - 1));
+        return TI_E_FORMAT;
     }
     if (memchr(d + c->name_off, '\0', c->namelen) != NULL) {
-        tiu_error_set(TIU_E_FORMAT, "zip: entry %zu has a NUL in its name", index);
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "zip: entry %zu has a NUL in its name", index);
+        return TI_E_FORMAT;
     }
     memcpy(e->name, d + c->name_off, c->namelen);
     e->name[c->namelen] = '\0';
@@ -357,40 +357,40 @@ static int fill_entry(const uint8_t *d, size_t size, size_t cd_start, const cent
 
     end = (uint64_t)e->data_off + (uint64_t)e->csize;
     if (end > (uint64_t)size || end > (uint64_t)cd_start) {
-        tiu_error_set(TIU_E_FORMAT, "zip: entry \"%s\" declares %lu bytes at offset %llu, "
+        ti_error_set(TI_E_FORMAT, "zip: entry \"%s\" declares %lu bytes at offset %llu, "
                       "outside the %zu bytes before the directory", e->name,
                       (unsigned long)e->csize, (unsigned long long)e->data_off, cd_start);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
+int ti_zip_open(const void *data, size_t size, ti_zip *z) {
     const uint8_t *d = (const uint8_t *)data;
     central_view *recs = NULL;
     resolved *res = NULL;
     resolved first[2];
     size_t count = 0, cd_start = 0, first_n = 0, pos, i, trailer = 0;
     bool found = false, saw_trailer = false;
-    int rc = TIU_E_FORMAT;
+    int rc = TI_E_FORMAT;
 
     if (!z) {
-        tiu_error_set(TIU_E_USAGE, "zip: no container to open into");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "zip: no container to open into");
+        return TI_E_USAGE;
     }
     memset(z, 0, sizeof *z);
     if (!d) {
-        tiu_error_set(TIU_E_USAGE, "zip: no container bytes");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "zip: no container bytes");
+        return TI_E_USAGE;
     }
     z->data = d;
     z->size = size;
     if (size == 0) {
-        tiu_error_set(TIU_E_FORMAT, "not a .tns container: the file is empty");
+        ti_error_set(TI_E_FORMAT, "not a .tns container: the file is empty");
         goto fail;
     }
     if (size < EOCD_LEN) {
-        tiu_error_set(TIU_E_FORMAT, "not a .tns container: %zu bytes cannot hold a directory",
+        ti_error_set(TI_E_FORMAT, "not a .tns container: %zu bytes cannot hold a directory",
                       size);
         goto fail;
     }
@@ -410,29 +410,29 @@ int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
             saw_trailer = true;
             trailer = pos;
             rc = try_trailer(d, size, pos, &recs, &count, &cd_start);
-            if (rc == TIU_OK) {
+            if (rc == TI_OK) {
                 found = true;
                 break;
             }
-            if (rc != TIU_E_FORMAT) goto fail;
+            if (rc != TI_E_FORMAT) goto fail;
             if (--budget == 0) break;
         }
     }
     if (!found) {
         if (saw_trailer) {
-            tiu_error_set(TIU_E_FORMAT, "not a .tns container: the record at offset %zu is "
+            ti_error_set(TI_E_FORMAT, "not a .tns container: the record at offset %zu is "
                           "followed by no readable central directory", trailer);
         } else {
-            tiu_error_set(TIU_E_FORMAT, "not a .tns container: no TIPD end-of-central-directory "
+            ti_error_set(TI_E_FORMAT, "not a .tns container: no TIPD end-of-central-directory "
                           "record in %zu bytes", size);
         }
-        rc = TIU_E_FORMAT;
+        rc = TI_E_FORMAT;
         goto fail;
     }
 
-    res = tiu_zalloc(count * sizeof *res);
+    res = ti_zalloc(count * sizeof *res);
     if (!res) {
-        rc = TIU_E_IO;
+        rc = TI_E_IO;
         goto fail;
     }
     for (i = 0; i < count; i++) {
@@ -442,10 +442,10 @@ int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
         if (!resolve_record(d, size, &recs[i], two, &nviews)) {
             size_t shown = recs[i].namelen < 64 ? recs[i].namelen : 64;
 
-            tiu_error_set(TIU_E_FORMAT, "zip: entry \"%.*s\" points at offset %lu, where no "
+            ti_error_set(TI_E_FORMAT, "zip: entry \"%.*s\" points at offset %lu, where no "
                           "local header matches", (int)shown,
                           (const char *)(d + recs[i].name_off), (unsigned long)recs[i].local_off);
-            rc = TIU_E_FORMAT;
+            rc = TI_E_FORMAT;
             goto fail;
         }
         res[i] = two[0];
@@ -468,14 +468,14 @@ int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
         if (other <= keep) res[0] = first[0];
     }
 
-    z->entries = tiu_zalloc(count * sizeof *z->entries);
+    z->entries = ti_zalloc(count * sizeof *z->entries);
     if (!z->entries) {
-        rc = TIU_E_IO;
+        rc = TI_E_IO;
         goto fail;
     }
     for (i = 0; i < count; i++) {
         rc = fill_entry(d, size, cd_start, &recs[i], &res[i].view, &z->entries[i], i);
-        if (rc != TIU_OK) goto fail;
+        if (rc != TI_OK) goto fail;
     }
     z->count = count;
     /* A successful walk always holds at least one record; the tag decides
@@ -483,24 +483,24 @@ int tiu_zip_open(const void *data, size_t size, tiu_zip *z) {
     if (count > 0 && read_tag(d, size, res[0].hdr_off, &z->version)) z->mangled_first = true;
     z->self = z;   /* only a fully opened container is usable */
 
-    rc = TIU_OK;
+    rc = TI_OK;
     goto done;
 
 fail:
-    tiu_zip_close(z);
+    ti_zip_close(z);
 done:
-    tiu_free(res);
-    tiu_free(recs);
+    ti_free(res);
+    ti_free(recs);
     return rc;
 }
 
-void tiu_zip_close(tiu_zip *z) {
+void ti_zip_close(ti_zip *z) {
     if (!z) return;
-    tiu_free(z->entries);
+    ti_free(z->entries);
     memset(z, 0, sizeof *z);
 }
 
-long tiu_zip_index(const tiu_zip *z, const char *name) {
+long ti_zip_index(const ti_zip *z, const char *name) {
     size_t i;
 
     if (!z || !name || !z->entries || z->self != z) return -1;
@@ -510,38 +510,38 @@ long tiu_zip_index(const tiu_zip *z, const char *name) {
     return -1;
 }
 
-const tiu_zip_entry *tiu_zip_find(const tiu_zip *z, const char *name) {
-    long index = tiu_zip_index(z, name);
+const ti_zip_entry *ti_zip_find(const ti_zip *z, const char *name) {
+    long index = ti_zip_index(z, name);
 
     return index < 0 ? NULL : &z->entries[index];
 }
 
-int tiu_zip_raw(const tiu_zip *z, const tiu_zip_entry *e, tiu_buf *out) {
+int ti_zip_raw(const ti_zip *z, const ti_zip_entry *e, ti_buf *out) {
     uintptr_t first, last, here;
 
     if (!z || !e || !out) {
-        tiu_error_set(TIU_E_USAGE, "zip: raw bytes need a container, an entry and a buffer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "zip: raw bytes need a container, an entry and a buffer");
+        return TI_E_USAGE;
     }
     /* A container that is closed, zeroed or simply not the caller's own has no
        trustworthy entries pointer, and the range check below would happily
        read through it. Identity first. */
     if (z->self != z) {
-        tiu_error_set(TIU_E_USAGE, "zip: not an open container");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "zip: not an open container");
+        return TI_E_USAGE;
     }
     first = (uintptr_t)z->entries;
     last = first + z->count * sizeof *z->entries;
     here = (uintptr_t)e;
     if (!z->entries || here < first || here >= last) {
-        tiu_error_set(TIU_E_USAGE, "zip: entry does not belong to this container");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "zip: entry does not belong to this container");
+        return TI_E_USAGE;
     }
     if (!z->data || (uint64_t)e->data_off > (uint64_t)z->size
             || (uint64_t)e->csize > (uint64_t)z->size - (uint64_t)e->data_off) {
-        tiu_error_set(TIU_E_FORMAT, "zip: entry \"%s\" runs past the end of the file", e->name);
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "zip: entry \"%s\" runs past the end of the file", e->name);
+        return TI_E_FORMAT;
     }
-    tiu_buf_reset(out);
-    return tiu_buf_append(out, z->data + e->data_off, e->csize);
+    ti_buf_reset(out);
+    return ti_buf_append(out, z->data + e->data_off, e->csize);
 }

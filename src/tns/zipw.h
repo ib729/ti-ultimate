@@ -1,5 +1,5 @@
-#ifndef TIU_TNS_ZIPW_H
-#define TIU_TNS_ZIPW_H
+#ifndef TI_TNS_ZIPW_H
+#define TI_TNS_ZIPW_H
 #include "common/buf.h"
 #include <stdint.h>
 
@@ -14,9 +14,9 @@ typedef struct {
     uint16_t       dos_date;
     uint32_t       crc32;
     uint32_t       usize;
-} tiu_zip_item;
+} ti_zip_item;
 
 /* Entry 0 gets the 10-byte *TIMLP%04X header. Entry 0 must be Document.xml. */
-int tiu_zip_write(const tiu_zip_item *items, size_t n, uint16_t version, tiu_buf *out);
-void tiu_zip_now(uint16_t *dos_time, uint16_t *dos_date);
+int ti_zip_write(const ti_zip_item *items, size_t n, uint16_t version, ti_buf *out);
+void ti_zip_now(uint16_t *dos_time, uint16_t *dos_date);
 #endif

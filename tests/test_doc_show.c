@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 /* Defined in src/tns/cmd_show.c; the tns group owns no header in this task. */
-void tiu_doc_show_tree(FILE *out, const void *text, size_t len);
+void ti_doc_show_tree(FILE *out, const void *text, size_t len);
 
 #define FIXTURE "tests/fixtures/hello.tns"
 
@@ -115,7 +115,7 @@ static char *run_capture(int argc, char **argv, int *rc_out) {
         return NULL;
     }
     close(devnull);
-    *rc_out = tiu_cmd_doc_show(argc, argv);
+    *rc_out = ti_cmd_doc_show(argc, argv);
     fflush(stdout);
     dup2(saved_out, STDOUT_FILENO);
     dup2(saved_err, STDERR_FILENO);
@@ -132,7 +132,7 @@ static char *scan_text(const void *text, size_t len) {
     char *got;
 
     if (tmp == NULL) return NULL;
-    tiu_doc_show_tree(tmp, text, len);
+    ti_doc_show_tree(tmp, text, len);
     got = slurp(tmp);
     fclose(tmp);
     return got;
@@ -183,7 +183,7 @@ static void test_fixture(void) {
         return;
     }
     got = run_capture(1, argv, &rc);
-    CHECK(rc == TIU_OK);
+    CHECK(rc == TI_OK);
     EXPECT(got, FIXTURE_TREE);
     free(got);
 }
@@ -356,18 +356,18 @@ static void test_command_errors(void) {
     int rc = -1;
 
     got = run_capture(0, NULL, &rc);
-    CHECK(rc == TIU_E_USAGE);
+    CHECK(rc == TI_E_USAGE);
     free(got);
 
     got = run_capture(1, none, &rc);
-    CHECK(rc == TIU_E_IO);
+    CHECK(rc == TI_E_IO);
     free(got);
 
     /* A text file wearing the extension is not a document container. */
     if (temp_with(prose, sizeof prose - 1, path, sizeof path)) {
         argv[0] = path;
         got = run_capture(1, argv, &rc);
-        CHECK(rc == TIU_E_FORMAT);
+        CHECK(rc == TI_E_FORMAT);
         free(got);
         unlink(path);
     }
@@ -385,40 +385,40 @@ static void test_container_skip(void) {
         "  b\n"
         "\n"
         "notes.tno: skipped, not an XML entry\n";
-    tiu_zip_item items[2];
-    tiu_buf img;
+    ti_zip_item items[2];
+    ti_buf img;
     char path[64];
     char *argv[1];
     char *got = NULL;
     int rc = -1;
 
-    tiu_buf_init(&img);
+    ti_buf_init(&img);
     memset(items, 0, sizeof items);
     memcpy(items[0].name, "Document.xml", sizeof "Document.xml");
     items[0].data = (const uint8_t *)xml;
     items[0].size = sizeof xml - 1;
     items[0].usize = items[0].size;
     items[0].method = 0;
-    items[0].crc32 = tiu_crc32(xml, items[0].size);
+    items[0].crc32 = ti_crc32(xml, items[0].size);
     memcpy(items[1].name, "notes.tno", sizeof "notes.tno");
     items[1].data = bin;
     items[1].size = sizeof bin;
     items[1].usize = items[1].size;
     items[1].method = 0;
-    items[1].crc32 = tiu_crc32(bin, items[1].size);
+    items[1].crc32 = ti_crc32(bin, items[1].size);
 
-    CHECK(tiu_zip_write(items, 2, 0x0900u, &img) == TIU_OK);
+    CHECK(ti_zip_write(items, 2, 0x0900u, &img) == TI_OK);
     if (img.len != 0 && temp_with(img.data, img.len, path, sizeof path)) {
         argv[0] = path;
         got = run_capture(1, argv, &rc);
-        CHECK(rc == TIU_OK);
+        CHECK(rc == TI_OK);
         EXPECT(got, want);
         free(got);
         unlink(path);
     } else {
         CHECK(0);
     }
-    tiu_buf_free(&img);
+    ti_buf_free(&img);
 }
 
 int main(void) {

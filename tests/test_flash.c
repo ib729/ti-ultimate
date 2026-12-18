@@ -259,16 +259,16 @@ static size_t build_legacy(uint8_t *w, uint16_t product, uint16_t revision,
                            bool ext, uint32_t features, bool cx_words, const uint32_t words[4]) {
     memset(w, 0xFF, LEGACY_LEN);
     w[0] = 0x3C; w[1] = 0xB0; w[2] = 0x6E; w[3] = 0x79;
-    tiu_wr16le(w + 0x844, product);
-    tiu_wr16le(w + 0x846, revision);
+    ti_wr16le(w + 0x844, product);
+    ti_wr16le(w + 0x846, revision);
     if (ext) {
-        tiu_wr32le(w + OFF_EXT_SIG, 0x4C9E5F91u);
-        tiu_wr32le(w + OFF_FEATURES, features);
+        ti_wr32le(w + OFF_EXT_SIG, 0x4C9E5F91u);
+        ti_wr32le(w + OFF_FEATURES, features);
         if (cx_words) {
-            tiu_wr32le(w + OFF_CX_DIAGS, words[0]);
-            tiu_wr32le(w + OFF_CX_BOOT2, words[1]);
-            tiu_wr32le(w + OFF_CX_BOOTDATA, words[2]);
-            tiu_wr32le(w + OFF_CX_FS, words[3]);
+            ti_wr32le(w + OFF_CX_DIAGS, words[0]);
+            ti_wr32le(w + OFF_CX_BOOT2, words[1]);
+            ti_wr32le(w + OFF_CX_BOOTDATA, words[2]);
+            ti_wr32le(w + OFF_CX_FS, words[3]);
         }
     }
     /* length the parser needs to see everything requested */
@@ -291,10 +291,10 @@ static size_t build_cx2(uint8_t *w, size_t cap, uint8_t nibble, uint32_t declare
                         const uint8_t *payload, size_t payload_len) {
     size_t hdr = cx2_header_len(nibble);
     memset(w, 0xFF, cap);
-    tiu_wr16be(w, (uint16_t)(0x5000u | nibble));
+    ti_wr16be(w, (uint16_t)(0x5000u | nibble));
     if (nibble == 0xD) w[2] = (uint8_t)declared;
-    else if (nibble == 0xE) tiu_wr16be(w + 2, (uint16_t)declared);
-    else if (nibble == 0xF) tiu_wr32be(w + 2, declared);
+    else if (nibble == 0xE) ti_wr16be(w + 2, (uint16_t)declared);
+    else if (nibble == 0xF) ti_wr32be(w + 2, declared);
     if (payload_len) memcpy(w + hdr, payload, payload_len);
     return hdr + payload_len;
 }
@@ -313,10 +313,10 @@ static size_t build_cx2_default(uint8_t *w) {
 
 static void test_legacy_sweep(void) {
     static const uint32_t words[4] = { 0x320000, 0x020000, 0x2C0000, 0x400000 };
-    static const uint32_t raw_expect[TIU_FLASH_PARTITIONS] = {
+    static const uint32_t raw_expect[TI_FLASH_PARTITIONS] = {
         0x0, 0x21000, 0x2D6000, 0x339000, 0x420000
     };
-    static const uint32_t fixed_expect[TIU_FLASH_PARTITIONS] = {
+    static const uint32_t fixed_expect[TI_FLASH_PARTITIONS] = {
         0x0, 0x4200, 0x15A800, 0x16B000, 0x210000
     };
     uint8_t w[LEGACY_LEN];
@@ -326,29 +326,29 @@ static void test_legacy_sweep(void) {
     build_legacy(w, 0x0010, 0x0002, true, 0x005, true, words);
     for (large = 0; large <= 1; large++) {
         for (cut = 0; cut <= LEGACY_LEN; cut++) {
-            tiu_flash_manuf m;
-            int rc = tiu_flash_parse_manuf(w, (size_t)cut, large != 0, &m);
+            ti_flash_manuf m;
+            int rc = ti_flash_parse_manuf(w, (size_t)cut, large != 0, &m);
             char what[160];
             snprintf(what, sizeof what, "legacy %s-page sweep cut", large ? "large" : "small");
             if (cut < OFF_REVISION_END) {
-                okf(rc == TIU_E_FORMAT, what, cut);
+                okf(rc == TI_E_FORMAT, what, cut);
                 continue;
             }
-            okf(rc == TIU_OK, what, cut);
-            okf(m.generation == TIU_FLASH_GEN_LEGACY, what, cut);
+            okf(rc == TI_OK, what, cut);
+            okf(m.generation == TI_FLASH_GEN_LEGACY, what, cut);
             okf(m.product_known && m.product == 0x0010 && m.revision == 0x0002, what, cut);
             okf(m.features_present == (cut >= OFF_FEAT_END), what, cut);
             if (cut >= OFF_FEAT_END) okf(m.features == 0x005, what, cut);
             if (!large) {
                 int i, good = m.partitions_present;
-                for (i = 0; good && i < TIU_FLASH_PARTITIONS; i++)
+                for (i = 0; good && i < TI_FLASH_PARTITIONS; i++)
                     if (m.partition_bytes[i] != fixed_expect[i]) good = 0;
                 okf(good, what, cut);
             } else {
                 okf(m.partitions_present == (cut >= OFF_CX_END), what, cut);
                 if (cut >= OFF_CX_END) {
                     int i, good = 1;
-                    for (i = 0; i < TIU_FLASH_PARTITIONS; i++)
+                    for (i = 0; i < TI_FLASH_PARTITIONS; i++)
                         if (m.partition_bytes[i] != raw_expect[i]) good = 0;
                     okf(good, what, cut);
                 }
@@ -360,13 +360,13 @@ static void test_legacy_sweep(void) {
        report nothing partition-shaped. */
     build_legacy(w, 0x000E, 0x0001, false, 0, false, NULL);
     {
-        tiu_flash_manuf m;
-        ok(tiu_flash_parse_manuf(w, LEGACY_LEN, false, &m) == TIU_OK,
+        ti_flash_manuf m;
+        ok(ti_flash_parse_manuf(w, LEGACY_LEN, false, &m) == TI_OK,
            "legacy small without ext parses");
-        ok(m.partitions_present && m.partition_bytes[TIU_FLASH_PART_FILESYSTEM] == 0x210000,
+        ok(m.partitions_present && m.partition_bytes[TI_FLASH_PART_FILESYSTEM] == 0x210000,
            "legacy small without ext reports fixed partitions");
         ok(!m.features_present, "legacy small without ext has no features");
-        ok(tiu_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TIU_OK,
+        ok(ti_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TI_OK,
            "legacy large without ext parses");
         ok(!m.partitions_present, "legacy large without ext reports no partitions");
         ok(!m.features_present, "legacy large without ext has no features");
@@ -383,16 +383,16 @@ static void test_cx2_sweeps(void) {
     {
         size_t used = build_cx2_default(w);
         for (cut = 0; cut <= (long)used + 2; cut++) {
-            tiu_flash_manuf m;
-            int rc = tiu_flash_parse_manuf(w, (size_t)cut, true, &m);
+            ti_flash_manuf m;
+            int rc = ti_flash_parse_manuf(w, (size_t)cut, true, &m);
             char what[160];
             snprintf(what, sizeof what, "cx2 sweep cut");
             if (cut < 4) { /* 2 to classify, 4 for the 0x500E header */
-                okf(rc == TIU_E_FORMAT, what, cut);
+                okf(rc == TI_E_FORMAT, what, cut);
                 continue;
             }
-            okf(rc == TIU_OK, what, cut);
-            okf(m.generation == TIU_FLASH_GEN_CX2, what, cut);
+            okf(rc == TI_OK, what, cut);
+            okf(m.generation == TI_FLASH_GEN_CX2, what, cut);
             okf(m.product_known == (cut >= 8), what, cut);
             if (cut >= 8) okf(m.product == 0x001D, what, cut);
             okf(m.features_present == (cut >= 14), what, cut);
@@ -400,12 +400,12 @@ static void test_cx2_sweeps(void) {
         }
         /* Full window: nothing past the container disturbs the fields. */
         {
-            tiu_flash_manuf m;
+            ti_flash_manuf m;
             char model[64];
-            ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK, "cx2 full window parses");
+            ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK, "cx2 full window parses");
             ok(m.product_known && m.product == 0x001D, "cx2 full window product");
             ok(m.features_present && m.features == 2, "cx2 full window flags");
-            ok(tiu_flash_model_name(&m, model, sizeof model) && !strcmp(model, "CX II"),
+            ok(ti_flash_model_name(&m, model, sizeof model) && !strcmp(model, "CX II"),
                "cx2 model name");
         }
     }
@@ -414,15 +414,15 @@ static void test_cx2_sweeps(void) {
     {
         size_t used = build_cx2(w, WINDOW_CAP, 0xD, 10, k_prod_flags, sizeof k_prod_flags);
         for (cut = 0; cut <= (long)used + 2; cut++) {
-            tiu_flash_manuf m;
-            int rc = tiu_flash_parse_manuf(w, (size_t)cut, true, &m);
+            ti_flash_manuf m;
+            int rc = ti_flash_parse_manuf(w, (size_t)cut, true, &m);
             char what[160];
             snprintf(what, sizeof what, "cx2 nibble-D sweep cut");
             if (cut < 4) { /* 4 bytes: classification gate, then the 3-byte header */
-                okf(rc == TIU_E_FORMAT, what, cut);
+                okf(rc == TI_E_FORMAT, what, cut);
                 continue;
             }
-            okf(rc == TIU_OK, what, cut);
+            okf(rc == TI_OK, what, cut);
             okf(m.product_known == (cut >= 7), what, cut);
             okf(m.features_present == (cut >= 13), what, cut);
         }
@@ -431,31 +431,31 @@ static void test_cx2_sweeps(void) {
     /* Four-byte length declaring far more than the window: the outer payload
        may extend beyond the inspection window, children are still found. */
     {
-        tiu_flash_manuf m;
+        ti_flash_manuf m;
         build_cx2(w, WINDOW_CAP, 0xF, 4096, k_prod_flags, sizeof k_prod_flags);
-        ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK, "cx2 oversized outer parses");
+        ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK, "cx2 oversized outer parses");
         ok(m.product_known && m.product == 0x001D && m.features_present && m.features == 2,
            "cx2 oversized outer yields both fields");
     }
 
     /* Outer with an empty payload (nibble 0): classified, nothing to report. */
     {
-        tiu_flash_manuf m;
+        ti_flash_manuf m;
         build_cx2(w, WINDOW_CAP, 0x0, 0, NULL, 0);
-        ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK, "cx2 empty outer parses");
-        ok(m.generation == TIU_FLASH_GEN_CX2 && !m.product_known && !m.features_present,
+        ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK, "cx2 empty outer parses");
+        ok(m.generation == TI_FLASH_GEN_CX2 && !m.product_known && !m.features_present,
            "cx2 empty outer reports no fields");
     }
 }
 
 static void test_cx2_malformed(void) {
     uint8_t w[WINDOW_CAP];
-    tiu_flash_manuf m;
+    ti_flash_manuf m;
 
     /* Truncated outer header: 0x500E needs four bytes. */
     build_cx2_default(w);
-    ok(tiu_flash_parse_manuf(w, 2, true, &m) == TIU_E_FORMAT, "cx2 cut inside tag rejected");
-    ok(tiu_flash_parse_manuf(w, 3, true, &m) == TIU_E_FORMAT, "cx2 cut inside length rejected");
+    ok(ti_flash_parse_manuf(w, 2, true, &m) == TI_E_FORMAT, "cx2 cut inside tag rejected");
+    ok(ti_flash_parse_manuf(w, 3, true, &m) == TI_E_FORMAT, "cx2 cut inside length rejected");
 
     /* A child that declares more than the remaining bound is rejected before
        any payload is read; what precedes it still parses. */
@@ -465,7 +465,7 @@ static void test_cx2_malformed(void) {
             0x54, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF      /* flags with 32-bit length */
         };
         build_cx2(w, WINDOW_CAP, 0xE, 10, huge_after, sizeof huge_after);
-        ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK, "cx2 huge child parses");
+        ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK, "cx2 huge child parses");
         ok(m.product_known && !m.features_present, "cx2 huge child stops the walk");
 
         static const uint8_t huge_first[6 + 4] = {
@@ -473,7 +473,7 @@ static void test_cx2_malformed(void) {
             0x51, 0x02, 0x00, 0x1D
         };
         build_cx2(w, WINDOW_CAP, 0xE, 10, huge_first, sizeof huge_first);
-        ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK, "cx2 huge first child parses");
+        ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK, "cx2 huge first child parses");
         ok(!m.product_known, "cx2 huge first child hides what follows");
     }
 
@@ -481,7 +481,7 @@ static void test_cx2_malformed(void) {
        by the declaration, like the reference parser. */
     {
         build_cx2(w, WINDOW_CAP, 0xE, 4, k_prod_flags, sizeof k_prod_flags);
-        ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK, "cx2 short outer parses");
+        ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK, "cx2 short outer parses");
         ok(m.product_known && !m.features_present, "cx2 short outer bounds the walk");
     }
 
@@ -493,7 +493,7 @@ static void test_cx2_malformed(void) {
             0x51, 0x02, 0x00, 0x1C                  /* never reached */
         };
         build_cx2(w, WINDOW_CAP, 0xE, 9, wrong_size, sizeof wrong_size);
-        ok(tiu_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TIU_OK,
+        ok(ti_flash_parse_manuf(w, WINDOW_CAP, true, &m) == TI_OK,
            "cx2 wrong-size product parses");
         ok(!m.product_known, "cx2 wrong-size product not reported");
     }
@@ -502,7 +502,7 @@ static void test_cx2_malformed(void) {
     {
         static const uint8_t lone_tag[2] = { 0x51, 0x02 };
         build_cx2(w, WINDOW_CAP, 0xE, 2, lone_tag, sizeof lone_tag);
-        ok(tiu_flash_parse_manuf(w, 6, true, &m) == TIU_OK, "cx2 tag-only child parses");
+        ok(ti_flash_parse_manuf(w, 6, true, &m) == TI_OK, "cx2 tag-only child parses");
         ok(!m.product_known, "cx2 tag-only child reports nothing");
     }
 }
@@ -512,38 +512,38 @@ static void test_cx2_malformed(void) {
 static void test_partition_validation(void) {
     static const uint32_t good[4] = { 0x320000, 0x020000, 0x2C0000, 0x400000 };
     uint8_t w[LEGACY_LEN];
-    tiu_flash_manuf m;
+    ti_flash_manuf m;
 
     build_legacy(w, 0x0010, 0x0000, true, 0x005, true, good);
-    ok(tiu_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TIU_OK, "valid cx words parse");
+    ok(ti_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TI_OK, "valid cx words parse");
     ok(m.partitions_present, "valid cx words reported");
-    ok(m.partition_bytes[TIU_FLASH_PART_BOOT2] == 0x21000, "boot2 word converted");
-    ok(m.partition_bytes[TIU_FLASH_PART_BOOTDATA] == 0x2D6000, "bootdata word converted");
-    ok(m.partition_bytes[TIU_FLASH_PART_DIAGS] == 0x339000, "diags word converted");
-    ok(m.partition_bytes[TIU_FLASH_PART_FILESYSTEM] == 0x420000, "filesystem word converted");
+    ok(m.partition_bytes[TI_FLASH_PART_BOOT2] == 0x21000, "boot2 word converted");
+    ok(m.partition_bytes[TI_FLASH_PART_BOOTDATA] == 0x2D6000, "bootdata word converted");
+    ok(m.partition_bytes[TI_FLASH_PART_DIAGS] == 0x339000, "diags word converted");
+    ok(m.partition_bytes[TI_FLASH_PART_FILESYSTEM] == 0x420000, "filesystem word converted");
 
     {
         static const uint32_t unaligned[4] = { 0x320001, 0x020000, 0x2C0000, 0x400000 };
         build_legacy(w, 0x0010, 0x0000, true, 0x005, true, unaligned);
-        ok(tiu_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TIU_OK, "unaligned word parses");
+        ok(ti_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TI_OK, "unaligned word parses");
         ok(!m.partitions_present, "unaligned word not reported");
     }
     {
         static const uint32_t out_of_range[4] = { 0x320000, 0x020000, 0x2C0000, 0x8000000 };
         build_legacy(w, 0x0010, 0x0000, true, 0x005, true, out_of_range);
-        ok(tiu_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TIU_OK, "out-of-range word parses");
+        ok(ti_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TI_OK, "out-of-range word parses");
         ok(!m.partitions_present, "out-of-range word not reported");
     }
     {
         static const uint32_t wrong_order[4] = { 0x2C0000, 0x020000, 0x320000, 0x400000 };
         build_legacy(w, 0x0010, 0x0000, true, 0x005, true, wrong_order);
-        ok(tiu_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TIU_OK, "wrong-order words parse");
+        ok(ti_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TI_OK, "wrong-order words parse");
         ok(!m.partitions_present, "wrong-order words not reported");
     }
     {
         static const uint32_t zeros[4] = { 0, 0, 0, 0 };
         build_legacy(w, 0x0010, 0x0000, true, 0x005, true, zeros);
-        ok(tiu_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TIU_OK, "zero words parse");
+        ok(ti_flash_parse_manuf(w, LEGACY_LEN, true, &m) == TI_OK, "zero words parse");
         ok(!m.partitions_present, "zero words not reported");
     }
 }
@@ -552,24 +552,24 @@ static void test_partition_validation(void) {
 
 static void test_lead_classification(void) {
     uint8_t w[16];
-    tiu_flash_manuf m;
+    ti_flash_manuf m;
 
-    ok(tiu_flash_parse_manuf(w, 3, true, &m) == TIU_E_FORMAT, "3-byte window rejected");
-    ok(tiu_flash_parse_manuf(w, 0, true, &m) == TIU_E_FORMAT, "empty window rejected");
+    ok(ti_flash_parse_manuf(w, 3, true, &m) == TI_E_FORMAT, "3-byte window rejected");
+    ok(ti_flash_parse_manuf(w, 0, true, &m) == TI_E_FORMAT, "empty window rejected");
 
     memset(w, 0xFF, sizeof w);
-    ok(tiu_flash_parse_manuf(w, 4, true, &m) == TIU_OK, "erased window parses");
-    ok(m.generation == TIU_FLASH_GEN_UNKNOWN && m.erased, "erased window is a candidate only");
+    ok(ti_flash_parse_manuf(w, 4, true, &m) == TI_OK, "erased window parses");
+    ok(m.generation == TI_FLASH_GEN_UNKNOWN && m.erased, "erased window is a candidate only");
 
     memcpy(w, "DEADBEEF", 8);
-    ok(tiu_flash_parse_manuf(w, 8, true, &m) == TIU_OK, "junk window parses");
-    ok(m.generation == TIU_FLASH_GEN_UNKNOWN && !m.erased, "junk window is unknown, not erased");
+    ok(ti_flash_parse_manuf(w, 8, true, &m) == TI_OK, "junk window parses");
+    ok(m.generation == TI_FLASH_GEN_UNKNOWN && !m.erased, "junk window is unknown, not erased");
 }
 
 /* ---- display names --------------------------------------------------------- */
 
 static void test_model_names(void) {
-    tiu_flash_manuf m;
+    ti_flash_manuf m;
     char name[64];
     struct { uint16_t product; uint16_t revision; const char *want; } cases[] = {
         { 0x0C, 0, "Clickpad CAS" },
@@ -587,13 +587,13 @@ static void test_model_names(void) {
     size_t i;
 
     memset(&m, 0, sizeof m);
-    ok(!tiu_flash_model_name(&m, name, sizeof name), "unknown product has no name");
+    ok(!ti_flash_model_name(&m, name, sizeof name), "unknown product has no name");
     for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         memset(&m, 0, sizeof m);
         m.product = cases[i].product;
         m.revision = cases[i].revision;
         m.product_known = true;
-        ok(tiu_flash_model_name(&m, name, sizeof name) && !strcmp(name, cases[i].want),
+        ok(ti_flash_model_name(&m, name, sizeof name) && !strcmp(name, cases[i].want),
            cases[i].want);
     }
 
@@ -601,13 +601,13 @@ static void test_model_names(void) {
     m.product = 0x10;
     m.features_present = true;
     m.features = 0x005;
-    ok(tiu_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX (HW-A)"), "HW-A name");
+    ok(ti_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX (HW-A)"), "HW-A name");
     m.features = 0x085;
-    ok(tiu_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX (HW-J)"), "HW-J name");
+    ok(ti_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX (HW-J)"), "HW-J name");
     m.features = 0x185;
-    ok(tiu_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX (HW-W)"), "HW-W name");
+    ok(ti_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX (HW-W)"), "HW-W name");
     m.features = 0x007;
-    ok(tiu_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX"),
+    ok(ti_flash_model_name(&m, name, sizeof name) && !strcmp(name, "CX"),
        "unmapped features keep the plain name");
 }
 
@@ -626,7 +626,7 @@ static void run_ok(const char *name, char **argv, int argc, bool json, const cha
     char *with_json[8];
     int i, rc;
 
-    tiu_g.json = false;
+    ti_g.json = false;
     if (json) {
         for (i = 0; i < argc && i < 7; i++) with_json[i] = argv[i];
         with_json[i++] = (char *)"--json";
@@ -634,12 +634,12 @@ static void run_ok(const char *name, char **argv, int argc, bool json, const cha
         argc = i;
     }
     if (begin_capture() != 0) { ok(0, "capture setup"); return; }
-    rc = tiu_cmd_flash_info(argc, argv);
+    rc = ti_cmd_flash_info(argc, argv);
     if (end_capture() != 0) { ok(0, "capture readback"); return; }
     checks++;
-    if (rc != TIU_OK) {
+    if (rc != TI_OK) {
         failures++;
-        printf("FAIL  %s: command failed: %s\n", what, tiu_error_str());
+        printf("FAIL  %s: command failed: %s\n", what, ti_error_str());
     }
     if (json) {
         if (!out_is_one_document()) {
@@ -650,7 +650,7 @@ static void run_ok(const char *name, char **argv, int argc, bool json, const cha
         failures++;
         printf("FAIL  %s: no text output\n", what);
     }
-    if (name && rc == TIU_OK && !out_has(name)) {
+    if (name && rc == TI_OK && !out_has(name)) {
         failures++;
         printf("FAIL  %s: output does not mention %s\n", what, name);
     }
@@ -669,7 +669,7 @@ static void test_cli_images(void) {
     memcpy(cx2_prefix, cx2_window, cx2_used);
 
     /* A path, text and JSON. */
-    if (write_image("small.rom", small_prefix, sizeof small_prefix, TIU_FLASH_SIZE_SMALL) != 0) {
+    if (write_image("small.rom", small_prefix, sizeof small_prefix, TI_FLASH_SIZE_SMALL) != 0) {
         ok(0, "cannot build small image"); return;
     }
     one[0] = tpath("small.rom");
@@ -689,7 +689,7 @@ static void test_cli_images(void) {
     ok(out_has("\"offset_bytes\": 2162688"), "small json filesystem offset");
     ok(!out_has("\"features\""), "small json has no features");
 
-    if (write_image("large.rom", large_prefix, sizeof large_prefix, TIU_FLASH_SIZE_LARGE) != 0) {
+    if (write_image("large.rom", large_prefix, sizeof large_prefix, TI_FLASH_SIZE_LARGE) != 0) {
         ok(0, "cannot build large image"); return;
     }
     one[0] = tpath("large.rom");
@@ -707,7 +707,7 @@ static void test_cli_images(void) {
     ok(out_has("\"offset_bytes\": 3379200"), "large json diags offset");
     ok(out_has("\"offset_bytes\": 4325376"), "large json filesystem offset");
 
-    if (write_image("cx2.rom", cx2_prefix, cx2_used, TIU_FLASH_SIZE_LARGE) != 0) {
+    if (write_image("cx2.rom", cx2_prefix, cx2_used, TI_FLASH_SIZE_LARGE) != 0) {
         ok(0, "cannot build cx2 image"); return;
     }
     one[0] = tpath("cx2.rom");
@@ -723,7 +723,7 @@ static void test_cli_images(void) {
     {
         static uint8_t junk[64];
         memcpy(junk, "NSPIRE-FAKE-DATA-BUT-VALID-SIZE", 31);
-        if (write_image("junk.rom", junk, sizeof junk, TIU_FLASH_SIZE_SMALL) != 0) {
+        if (write_image("junk.rom", junk, sizeof junk, TI_FLASH_SIZE_SMALL) != 0) {
             ok(0, "cannot build junk image"); return;
         }
         one[0] = tpath("junk.rom");
@@ -737,7 +737,7 @@ static void test_cli_images(void) {
     {
         static uint8_t blank[16];
         memset(blank, 0xFF, sizeof blank);
-        if (write_image("blank.rom", blank, sizeof blank, TIU_FLASH_SIZE_SMALL) != 0) {
+        if (write_image("blank.rom", blank, sizeof blank, TI_FLASH_SIZE_SMALL) != 0) {
             ok(0, "cannot build blank image"); return;
         }
         one[0] = tpath("blank.rom");
@@ -781,17 +781,17 @@ static void test_cli_images(void) {
 /* Run expecting a format error; the diagnostic must name `needle` when given. */
 static void run_format_error(char **argv, int argc, const char *needle, const char *what) {
     int rc;
-    tiu_g.json = false;
-    rc = tiu_cmd_flash_info(argc, argv);
+    ti_g.json = false;
+    rc = ti_cmd_flash_info(argc, argv);
     checks++;
-    if (rc != TIU_E_FORMAT) {
+    if (rc != TI_E_FORMAT) {
         failures++;
-        printf("FAIL  %s: expected exit 3, got %d (%s)\n", what, rc, tiu_error_str());
+        printf("FAIL  %s: expected exit 3, got %d (%s)\n", what, rc, ti_error_str());
         return;
     }
-    if (needle && !strstr(tiu_error_str(), needle)) {
+    if (needle && !strstr(ti_error_str(), needle)) {
         failures++;
-        printf("FAIL  %s: diagnostic misses \"%s\": %s\n", what, needle, tiu_error_str());
+        printf("FAIL  %s: diagnostic misses \"%s\": %s\n", what, needle, ti_error_str());
     }
 }
 
@@ -806,11 +806,11 @@ static void test_cli_rejections(void) {
 
     /* Every whole-image length cutoff around both extents. */
     if (write_image("small-minus.rom", small_prefix, sizeof small_prefix,
-                    TIU_FLASH_SIZE_SMALL - 1) != 0
+                    TI_FLASH_SIZE_SMALL - 1) != 0
         || write_image("small-plus.rom", small_prefix, sizeof small_prefix,
-                       TIU_FLASH_SIZE_SMALL + 1) != 0
-        || write_image("large-minus.rom", cx2_window, cx2_used, TIU_FLASH_SIZE_LARGE - 1) != 0
-        || write_image("large-plus.rom", cx2_window, cx2_used, TIU_FLASH_SIZE_LARGE + 1) != 0) {
+                       TI_FLASH_SIZE_SMALL + 1) != 0
+        || write_image("large-minus.rom", cx2_window, cx2_used, TI_FLASH_SIZE_LARGE - 1) != 0
+        || write_image("large-plus.rom", cx2_window, cx2_used, TI_FLASH_SIZE_LARGE + 1) != 0) {
         ok(0, "cannot build cutoff images"); return;
     }
     one[0] = tpath("small-minus.rom");
@@ -870,18 +870,18 @@ static void test_cli_rejections(void) {
 
     /* A missing file is an I/O error, not a format verdict. */
     one[0] = tpath("does-not-exist.rom");
-    tiu_g.json = false;
-    ok(tiu_cmd_flash_info(1, one) == TIU_E_IO, "missing file is an I/O error");
+    ti_g.json = false;
+    ok(ti_cmd_flash_info(1, one) == TI_E_IO, "missing file is an I/O error");
 
     /* A JSON run that fails prints nothing on stdout. */
     one[0] = tpath("os.zip");
-    tiu_g.json = false;
+    ti_g.json = false;
     {
         char *with_json[2];
         with_json[0] = one[0];
         with_json[1] = (char *)"--json";
         if (begin_capture() != 0) { ok(0, "capture setup"); return; }
-        ok(tiu_cmd_flash_info(2, with_json) == TIU_E_FORMAT, "json failure exits 3");
+        ok(ti_cmd_flash_info(2, with_json) == TI_E_FORMAT, "json failure exits 3");
         if (end_capture() == 0) ok(k_outlen == 0, "json failure writes no stdout");
     }
 }
@@ -893,20 +893,20 @@ static void test_usage(void) {
     char *badopt[2] = { (char *)"--bogus", (char *)"a.rom" };
     char *opt_after[2] = { (char *)"definitely-missing-flash-image.rom", (char *)"--json" };
 
-    tiu_g.json = false;
-    ok(tiu_cmd_flash_info(0, noargs) == TIU_E_USAGE, "no argument is a usage error");
-    ok(tiu_cmd_flash_info(1, only_json) == TIU_E_USAGE, "missing image is a usage error");
-    ok(tiu_cmd_flash_info(2, two) == TIU_E_USAGE, "two images are a usage error");
-    ok(tiu_cmd_flash_info(2, badopt) == TIU_E_USAGE, "unknown option is a usage error");
-    ok(tiu_cmd_flash_info(2, opt_after) == TIU_E_IO, "--json after the path still parses");
-    ok(tiu_g.json == true, "--json sets the global flag");
-    tiu_g.json = false;
+    ti_g.json = false;
+    ok(ti_cmd_flash_info(0, noargs) == TI_E_USAGE, "no argument is a usage error");
+    ok(ti_cmd_flash_info(1, only_json) == TI_E_USAGE, "missing image is a usage error");
+    ok(ti_cmd_flash_info(2, two) == TI_E_USAGE, "two images are a usage error");
+    ok(ti_cmd_flash_info(2, badopt) == TI_E_USAGE, "unknown option is a usage error");
+    ok(ti_cmd_flash_info(2, opt_after) == TI_E_IO, "--json after the path still parses");
+    ok(ti_g.json == true, "--json sets the global flag");
+    ti_g.json = false;
 }
 
 /* ---- ECC (src/flash/cmd_create.c) ---------------------------------------- */
 
 /* Declared here, not in flash.h: only the test needs to reach the packing. */
-void tiu_flash_ecc(const uint8_t *data, uint8_t ecc[3]);
+void ti_flash_ecc(const uint8_t *data, uint8_t ecc[3]);
 
 static void test_ecc_vectors(void) {
     static uint8_t chunk[512];
@@ -915,34 +915,34 @@ static void test_ecc_vectors(void) {
     bool covered = true;
 
     memset(chunk, 0x00, sizeof chunk);
-    tiu_flash_ecc(chunk, ecc);
+    ti_flash_ecc(chunk, ecc);
     ok(ecc[0] == 0xFF && ecc[1] == 0xFF && ecc[2] == 0xFF, "ecc: all 00 -> FF FF FF");
 
     memset(chunk, 0xFF, sizeof chunk);
-    tiu_flash_ecc(chunk, ecc);
+    ti_flash_ecc(chunk, ecc);
     ok(ecc[0] == 0xFF && ecc[1] == 0xFF && ecc[2] == 0xFF, "ecc: all FF -> FF FF FF");
 
     memset(chunk, 0x00, sizeof chunk);
     chunk[0] = 0x01; /* bit 0 */
-    tiu_flash_ecc(chunk, ecc);
+    ti_flash_ecc(chunk, ecc);
     ok(ecc[0] == 0xAA && ecc[1] == 0xAA && ecc[2] == 0xAA, "ecc: bit 0 -> AA AA AA");
 
     memset(chunk, 0x00, sizeof chunk);
     chunk[511] = 0x80; /* bit 4095 */
-    tiu_flash_ecc(chunk, ecc);
+    ti_flash_ecc(chunk, ecc);
     ok(ecc[0] == 0x55 && ecc[1] == 0x55 && ecc[2] == 0x55, "ecc: bit 4095 -> 55 55 55");
 
     /* Asymmetric inputs pin the six-bit rotation of the three bytes: word 1
        belongs to the upper index group but the same low bit groups. */
     memset(chunk, 0x00, sizeof chunk);
     chunk[4] = 0x01; /* bit 32 */
-    tiu_flash_ecc(chunk, ecc);
+    ti_flash_ecc(chunk, ecc);
     ok(ecc[0] == 0x9A && ecc[1] == 0xAA && ecc[2] == 0xAA, "ecc: bit 32 -> 9A AA AA");
 
     memset(chunk, 0x00, sizeof chunk);
     chunk[0] = 0x12;
     chunk[511] = 0x34;
-    tiu_flash_ecc(chunk, ecc);
+    ti_flash_ecc(chunk, ecc);
     ok(ecc[0] == 0x55 && ecc[1] == 0x55 && ecc[2] == 0x59, "ecc: two bytes -> 55 55 59");
 
     /* Every one of the 4096 bit positions must reach a parity group, or a
@@ -950,7 +950,7 @@ static void test_ecc_vectors(void) {
     memset(chunk, 0x00, sizeof chunk);
     for (b = 0; b < 4096 && covered; b++) {
         chunk[b / 8] = (uint8_t)(1u << (b % 8));
-        tiu_flash_ecc(chunk, ecc);
+        ti_flash_ecc(chunk, ecc);
         if (ecc[0] == 0xFF && ecc[1] == 0xFF && ecc[2] == 0xFF) covered = false;
         chunk[b / 8] = 0;
     }
@@ -978,10 +978,10 @@ static void test_create_roundtrip(void) {
         { "cx-cas",       "CX CAS (HW-A)", 0x0F, 0, true }
     };
     /* Raw partition starts flash.c reports, in its own order. */
-    static const uint32_t k_small_parts[TIU_FLASH_PARTITIONS] = {
+    static const uint32_t k_small_parts[TI_FLASH_PARTITIONS] = {
         0x0, 0x4200, 0x15A800, 0x16B000, 0x210000
     };
-    static const uint32_t k_large_parts[TIU_FLASH_PARTITIONS] = {
+    static const uint32_t k_large_parts[TI_FLASH_PARTITIONS] = {
         0x0, 0x21000, 0x2D6000, 0x339000, 0x420000
     };
     size_t c;
@@ -991,9 +991,9 @@ static void test_create_roundtrip(void) {
         char name[64], path[192], prefix[64], model_name[64];
         char *argv[4];
         uint8_t page[0x840], ecc[3];
-        tiu_flash_image img;
+        ti_flash_image img;
         uint64_t written = 0;
-        uint64_t want = fc->large ? TIU_FLASH_SIZE_LARGE : TIU_FLASH_SIZE_SMALL;
+        uint64_t want = fc->large ? TI_FLASH_SIZE_LARGE : TI_FLASH_SIZE_SMALL;
         uint64_t boot_page = fc->large ? 0x2D6000 : 0x15A800;
         uint32_t raw_page = fc->large ? 0x840 : 0x210;
         int i, parts_ok = 1;
@@ -1006,23 +1006,23 @@ static void test_create_roundtrip(void) {
         argv[2] = (char *)"-o";
         argv[3] = path;
 
-        tiu_g.json = false;
-        tiu_g.dry_run = false;
-        okm(tiu_cmd_flash_create(4, argv) == TIU_OK, prefix, "creation succeeds");
+        ti_g.json = false;
+        ti_g.dry_run = false;
+        okm(ti_cmd_flash_create(4, argv) == TI_OK, prefix, "creation succeeds");
         okm(file_size(path, &written) == 0 && written == want, prefix, "extent on disk");
-        okm(tiu_flash_inspect_file(path, &img) == TIU_OK, prefix, "inspector accepts it");
+        okm(ti_flash_inspect_file(path, &img) == TI_OK, prefix, "inspector accepts it");
         okm(img.size_bytes == want, prefix, "size agrees");
         okm(img.page_data_bytes == (fc->large ? 2048u : 512u), prefix, "page data bytes agree");
         okm(img.page_oob_bytes == (fc->large ? 64u : 16u), prefix, "page oob bytes agree");
         okm(img.pages_per_block == (fc->large ? 64u : 32u), prefix, "pages per block agree");
-        okm(img.manuf.generation == TIU_FLASH_GEN_LEGACY, prefix, "generation is legacy");
+        okm(img.manuf.generation == TI_FLASH_GEN_LEGACY, prefix, "generation is legacy");
         okm(img.manuf.product_known && img.manuf.product == fc->product, prefix, "product agrees");
         okm(img.manuf.revision == fc->revision, prefix, "revision agrees");
         okm(img.manuf.features_present == fc->large, prefix, "features presence agrees");
         okm(!fc->large || img.manuf.features == 0x005, prefix, "features word is HW-A");
-        okm(tiu_flash_model_name(&img.manuf, model_name, sizeof model_name)
+        okm(ti_flash_model_name(&img.manuf, model_name, sizeof model_name)
             && !strcmp(model_name, fc->display), prefix, "model name agrees with flash.c");
-        for (i = 0; i < TIU_FLASH_PARTITIONS; i++) {
+        for (i = 0; i < TI_FLASH_PARTITIONS; i++) {
             uint32_t want_part = fc->large ? k_large_parts[i] : k_small_parts[i];
             if (img.manuf.partition_bytes[i] != want_part) parts_ok = 0;
         }
@@ -1030,19 +1030,19 @@ static void test_create_roundtrip(void) {
 
         /* The touched pages carry their own ECC in the spare area. */
         okm(read_at(path, 0, page, raw_page) == 0, prefix, "first page readable");
-        tiu_flash_ecc(page, ecc);
+        ti_flash_ecc(page, ecc);
         okm(!memcmp(page + (fc->large ? 0x808 : 0x206), ecc, 3), prefix, "magic page ECC");
 
         okm(read_at(path, 0x840, page, raw_page) == 0, prefix, "manuf page readable");
-        tiu_flash_ecc(page, ecc);
+        ti_flash_ecc(page, ecc);
         okm(!memcmp(page + (fc->large ? 0x808 : 0x206), ecc, 3), prefix, "manuf page ECC");
         okm(page[raw_page - 1] == 0xFF, prefix, "manuf spare area stays erased");
 
         okm(read_at(path, boot_page, page, raw_page) == 0, prefix, "bootdata page readable");
-        okm(tiu_rd32le(page) == 0x928CC6AAu, prefix, "bootdata signature");
+        okm(ti_rd32le(page) == 0x928CC6AAu, prefix, "bootdata signature");
         okm(page[4] == 0x00 && page[0x1FF] == 0x00, prefix, "bootdata zeros");
         okm(!fc->large || page[0x200] == 0xFF, prefix, "rest of a large bootdata page erased");
-        tiu_flash_ecc(page, ecc);
+        ti_flash_ecc(page, ecc);
         okm(!memcmp(page + (fc->large ? 0x808 : 0x206), ecc, 3), prefix, "bootdata page ECC");
 
         okm(read_at(path, 0x1100, page, 4) == 0 && page[0] == 0xFF && page[3] == 0xFF,
@@ -1064,12 +1064,12 @@ static void test_create_determinism(void) {
     argv[0] = (char *)"--model";
     argv[1] = (char *)"touchpad";
     argv[2] = (char *)"-o";
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
+    ti_g.json = false;
+    ti_g.dry_run = false;
     argv[3] = a;
-    ok(tiu_cmd_flash_create(4, argv) == TIU_OK, "determinism: first image");
+    ok(ti_cmd_flash_create(4, argv) == TI_OK, "determinism: first image");
     argv[3] = b;
-    ok(tiu_cmd_flash_create(4, argv) == TIU_OK, "determinism: second image");
+    ok(ti_cmd_flash_create(4, argv) == TI_OK, "determinism: second image");
     ok(file_size(a, &sa) == 0 && file_size(b, &sb) == 0 && sa == sb, "determinism: same size");
     ok(same_content(a, b), "determinism: byte-identical images");
     unlink(a);
@@ -1100,9 +1100,9 @@ static void test_create_clobber(void) {
     argv[1] = (char *)"touchpad";
     argv[2] = (char *)"-o";
     argv[3] = path;
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
-    ok(tiu_cmd_flash_create(4, argv) == TIU_E_USAGE, "clobber: refuses without -f");
+    ti_g.json = false;
+    ti_g.dry_run = false;
+    ok(ti_cmd_flash_create(4, argv) == TI_E_USAGE, "clobber: refuses without -f");
     ok(file_size(path, &size) == 0 && size == sizeof k_keep - 1, "clobber: sentinel size kept");
     ok(read_at(path, 0, back, sizeof k_keep - 1) == 0
        && !memcmp(back, k_keep, sizeof k_keep - 1), "clobber: sentinel content kept");
@@ -1110,17 +1110,17 @@ static void test_create_clobber(void) {
     /* -n reports and writes nothing, whether or not the output exists. */
     argv[4] = (char *)"-n";
     argv[3] = fresh;
-    ok(tiu_cmd_flash_create(5, argv) == TIU_OK, "dry run: exits 0");
-    ok(tiu_g.dry_run == true, "dry run: -n is recognised");
+    ok(ti_cmd_flash_create(5, argv) == TI_OK, "dry run: exits 0");
+    ok(ti_g.dry_run == true, "dry run: -n is recognised");
     ok(file_size(fresh, &size) != 0, "dry run: creates nothing");
-    tiu_g.dry_run = false;
+    ti_g.dry_run = false;
     argv[3] = path;
-    ok(tiu_cmd_flash_create(5, argv) == TIU_OK, "dry run: existing output exits 0");
+    ok(ti_cmd_flash_create(5, argv) == TI_OK, "dry run: existing output exits 0");
     ok(file_size(path, &size) == 0 && size == sizeof k_keep - 1,
        "dry run: existing file untouched");
     ok(read_at(path, 0, back, sizeof k_keep - 1) == 0
        && !memcmp(back, k_keep, sizeof k_keep - 1), "dry run: existing content untouched");
-    tiu_g.dry_run = false;
+    ti_g.dry_run = false;
 
     /* -f replaces it; the long forms of both options name the same target. */
     {
@@ -1130,9 +1130,9 @@ static void test_create_clobber(void) {
         forced[0] = (char *)"--model=touchpad";
         forced[1] = (char *)"-f";
         forced[2] = longopt;
-        ok(tiu_cmd_flash_create(3, forced) == TIU_OK, "clobber: -f replaces it");
+        ok(ti_cmd_flash_create(3, forced) == TI_OK, "clobber: -f replaces it");
     }
-    ok(file_size(path, &size) == 0 && size == TIU_FLASH_SIZE_SMALL, "clobber: image written");
+    ok(file_size(path, &size) == 0 && size == TI_FLASH_SIZE_SMALL, "clobber: image written");
     unlink(path);
     if (saved_in >= 0) {
         dup2(saved_in, 0);
@@ -1153,12 +1153,12 @@ static void test_create_json(void) {
     argv[2] = (char *)"-o";
     argv[3] = path;
     argv[4] = (char *)"--json";
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
+    ti_g.json = false;
+    ti_g.dry_run = false;
     if (begin_capture() != 0) { ok(0, "json: capture setup"); return; }
-    rc = tiu_cmd_flash_create(5, argv);
+    rc = ti_cmd_flash_create(5, argv);
     if (end_capture() != 0) { ok(0, "json: capture readback"); return; }
-    ok(rc == TIU_OK, "json: create succeeds");
+    ok(rc == TI_OK, "json: create succeeds");
     ok(out_is_one_document(), "json: stdout is exactly one document");
     ok(out_has("\"model\": \"Touchpad\""), "json: model");
     ok(out_has("\"product\": 14"), "json: product");
@@ -1168,8 +1168,8 @@ static void test_create_json(void) {
     ok(out_has("\"page_oob_bytes\": 16"), "json: page oob");
     ok(out_has("\"dry_run\": false"), "json: dry run flag");
     ok(!out_has("\"features\""), "json: no features on a small model");
-    ok(file_size(path, &size) == 0 && size == TIU_FLASH_SIZE_SMALL, "json: image written");
-    tiu_g.json = false;
+    ok(file_size(path, &size) == 0 && size == TI_FLASH_SIZE_SMALL, "json: image written");
+    ti_g.json = false;
     unlink(path);
 }
 
@@ -1182,18 +1182,18 @@ static void test_create_stdout(void) {
     argv[1] = (char *)"touchpad";
     argv[2] = (char *)"-o";
     argv[3] = (char *)"-";
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
+    ti_g.json = false;
+    ti_g.dry_run = false;
     if (begin_capture() != 0) { ok(0, "stdout: capture setup"); return; }
-    rc = tiu_cmd_flash_create(4, argv);
+    rc = ti_cmd_flash_create(4, argv);
     if (end_capture() != 0) { ok(0, "stdout: capture readback"); return; }
-    ok(rc == TIU_OK, "stdout: -o - succeeds");
+    ok(rc == TI_OK, "stdout: -o - succeeds");
     ok(k_outlen > 0x848, "stdout: the image reaches stdout");
     if (k_outlen > 0x848) {
         bytes = (const uint8_t *)k_out;
-        ok(tiu_rd32le(bytes) == 0x796EB03Cu, "stdout: manufacturer magic");
-        ok(tiu_rd16le(bytes + 0x844) == 0x000E, "stdout: product word");
-        ok(tiu_rd16le(bytes + 0x846) == 0x0000, "stdout: revision word");
+        ok(ti_rd32le(bytes) == 0x796EB03Cu, "stdout: manufacturer magic");
+        ok(ti_rd16le(bytes + 0x844) == 0x000E, "stdout: product word");
+        ok(ti_rd16le(bytes + 0x846) == 0x0000, "stdout: revision word");
     }
 }
 
@@ -1228,20 +1228,20 @@ static void test_create_usage(void) {
     twice[5] = path;
     out_twice[3] = path;
     out_twice[5] = path;
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
-    ok(tiu_cmd_flash_create(0, noargs) == TIU_E_USAGE, "create: no arguments");
-    ok(tiu_cmd_flash_create(2, no_model) == TIU_E_USAGE, "create: -o without --model");
-    ok(tiu_cmd_flash_create(2, no_output) == TIU_E_USAGE, "create: --model without -o");
-    ok(tiu_cmd_flash_create(4, unknown_model) == TIU_E_USAGE, "create: unknown model");
-    ok(tiu_cmd_flash_create(1, positional) == TIU_E_USAGE, "create: positional argument");
-    ok(tiu_cmd_flash_create(4, badopt) == TIU_E_USAGE, "create: unknown option");
-    ok(tiu_cmd_flash_create(6, twice) == TIU_E_USAGE, "create: model given twice");
-    ok(tiu_cmd_flash_create(6, out_twice) == TIU_E_USAGE, "create: output given twice");
-    ok(tiu_cmd_flash_create(5, json_stdout) == TIU_E_USAGE, "create: --json needs -o FILE");
+    ti_g.json = false;
+    ti_g.dry_run = false;
+    ok(ti_cmd_flash_create(0, noargs) == TI_E_USAGE, "create: no arguments");
+    ok(ti_cmd_flash_create(2, no_model) == TI_E_USAGE, "create: -o without --model");
+    ok(ti_cmd_flash_create(2, no_output) == TI_E_USAGE, "create: --model without -o");
+    ok(ti_cmd_flash_create(4, unknown_model) == TI_E_USAGE, "create: unknown model");
+    ok(ti_cmd_flash_create(1, positional) == TI_E_USAGE, "create: positional argument");
+    ok(ti_cmd_flash_create(4, badopt) == TI_E_USAGE, "create: unknown option");
+    ok(ti_cmd_flash_create(6, twice) == TI_E_USAGE, "create: model given twice");
+    ok(ti_cmd_flash_create(6, out_twice) == TI_E_USAGE, "create: output given twice");
+    ok(ti_cmd_flash_create(5, json_stdout) == TI_E_USAGE, "create: --json needs -o FILE");
     ok(file_size(path, &size) != 0, "create: usage errors write nothing");
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
+    ti_g.json = false;
+    ti_g.dry_run = false;
 }
 
 int main(void) {

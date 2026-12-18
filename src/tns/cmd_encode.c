@@ -1,6 +1,6 @@
 /* ti doc encode -- plain XML into a raw TIXC0100 token stream.
  *
- * A thin front end over tiu_tixc_encode (src/tixc/tixc.h): one input file, one
+ * A thin front end over ti_tixc_encode (src/tixc/tixc.h): one input file, one
  * required output, nothing else. The stream carries the input document byte
  * for byte, so decode(encode(x)) == x; nothing is pretty-printed, re-ordered
  * or otherwise normalised behind the user's back.
@@ -41,45 +41,45 @@ static void usage(void) {
 static int guard_destination(const char *out_path, bool force) {
     struct stat st;
 
-    if (!strcmp(out_path, "-")) return TIU_OK;
-    if (tiu_g.dry_run) return TIU_OK;      /* tiu_check_write reports this run */
-    if (stat(out_path, &st) != 0) return TIU_OK;
+    if (!strcmp(out_path, "-")) return TI_OK;
+    if (ti_g.dry_run) return TI_OK;      /* ti_check_write reports this run */
+    if (stat(out_path, &st) != 0) return TI_OK;
     if (!force) {
-        tiu_error_set(TIU_E_USAGE, "%s exists: pass -f to replace it", out_path);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "%s exists: pass -f to replace it", out_path);
+        return TI_E_USAGE;
     }
     /* A forced replacement destroys a file: say which, while it is still there. */
     fprintf(stderr, "ti: replacing %s\n", out_path);
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* One JSON document, after the data is safely on disk; the named-output guard
    has already made sure stdout carries no payload bytes. */
 static int emit_json(const char *in_path, const char *out_path, size_t out_bytes) {
-    tiu_json j;
-    int rc = TIU_OK;
+    ti_json j;
+    int rc = TI_OK;
 
-    tiu_json_init(&j);
-    tiu_json_obj_open(&j);
-    tiu_json_key(&j, "path");
-    tiu_json_str(&j, in_path);
-    tiu_json_key(&j, "output");
-    tiu_json_str(&j, out_path);
-    tiu_json_key(&j, "bytes");
-    tiu_json_uint(&j, out_bytes);
-    tiu_json_obj_close(&j);
-    if (printf("%s\n", tiu_json_text(&j)) < 0) {
-        tiu_error_set(TIU_E_IO, "write error on stdout");
-        rc = TIU_E_IO;
+    ti_json_init(&j);
+    ti_json_obj_open(&j);
+    ti_json_key(&j, "path");
+    ti_json_str(&j, in_path);
+    ti_json_key(&j, "output");
+    ti_json_str(&j, out_path);
+    ti_json_key(&j, "bytes");
+    ti_json_uint(&j, out_bytes);
+    ti_json_obj_close(&j);
+    if (printf("%s\n", ti_json_text(&j)) < 0) {
+        ti_error_set(TI_E_IO, "write error on stdout");
+        rc = TI_E_IO;
     }
-    tiu_json_free(&j);
+    ti_json_free(&j);
     return rc;
 }
 
-int tiu_cmd_doc_encode(int argc, char **argv) {
+int ti_cmd_doc_encode(int argc, char **argv) {
     const char *in_path = NULL, *out_path = NULL;
-    bool json = tiu_g.json, force = false, opts = true;
-    tiu_buf in, out;
+    bool json = ti_g.json, force = false, opts = true;
+    ti_buf in, out;
     char size[24];
     int i, rc, npos = 0;
 
@@ -92,7 +92,7 @@ int tiu_cmd_doc_encode(int argc, char **argv) {
         if (opts && a[0] == '-' && a[1] != '\0') {
             if (!strcmp(a, "--json")) {
                 json = true;
-                tiu_g.json = true;
+                ti_g.json = true;
                 continue;
             }
             if (!strcmp(a, "-f") || !strcmp(a, "--force")) {
@@ -101,9 +101,9 @@ int tiu_cmd_doc_encode(int argc, char **argv) {
             }
             if (!strcmp(a, "-o") || !strcmp(a, "--output")) {
                 if (++i >= argc) {
-                    tiu_error_set(TIU_E_USAGE, "-o needs a file name");
+                    ti_error_set(TI_E_USAGE, "-o needs a file name");
                     usage();
-                    return TIU_E_USAGE;
+                    return TI_E_USAGE;
                 }
                 out_path = argv[i];
                 continue;
@@ -112,68 +112,68 @@ int tiu_cmd_doc_encode(int argc, char **argv) {
                 out_path = a + 9;
                 continue;
             }
-            tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
+            ti_error_set(TI_E_USAGE, "unknown option %s", a);
             usage();
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
         if (npos++) {
-            tiu_error_set(TIU_E_USAGE, "unexpected argument %s", a);
+            ti_error_set(TI_E_USAGE, "unexpected argument %s", a);
             usage();
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
         in_path = a;
     }
     if (!in_path || !out_path) {
         usage();
-        return TIU_E_USAGE;
+        return TI_E_USAGE;
     }
     if (!out_path[0]) {
-        tiu_error_set(TIU_E_USAGE, "empty output path");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "empty output path");
+        return TI_E_USAGE;
     }
     if (json && !strcmp(out_path, "-")) {
-        tiu_error_set(TIU_E_USAGE,
+        ti_error_set(TI_E_USAGE,
                       "--json needs -o FILE: the stream cannot share stdout with the report");
-        return TIU_E_USAGE;
+        return TI_E_USAGE;
     }
     rc = guard_destination(out_path, force);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
-    tiu_buf_init(&in);
-    tiu_buf_init(&out);
-    rc = tiu_buf_read_file(in_path, &in);
-    if (rc != TIU_OK) goto out;
+    ti_buf_init(&in);
+    ti_buf_init(&out);
+    rc = ti_buf_read_file(in_path, &in);
+    if (rc != TI_OK) goto out;
     if (in.len == 0) {
-        tiu_error_set(TIU_E_FORMAT, "%s: empty; the input must be an XML document",
+        ti_error_set(TI_E_FORMAT, "%s: empty; the input must be an XML document",
                       strcmp(in_path, "-") ? in_path : "stdin");
-        rc = TIU_E_FORMAT;
+        rc = TI_E_FORMAT;
         goto out;
     }
-    rc = tiu_tixc_encode(in.data, in.len, &out);
-    if (rc != TIU_OK) {
+    rc = ti_tixc_encode(in.data, in.len, &out);
+    if (rc != TI_OK) {
         /* Name the file in the diagnosis; the codec can only name the format. */
         if (strcmp(in_path, "-") != 0) {
-            char detail[TIU_ERRMSG];
-            snprintf(detail, sizeof detail, "%s", tiu_error_str());
-            tiu_error_set(TIU_E_FORMAT, "%s: %s", in_path, detail);
+            char detail[TI_ERRMSG];
+            snprintf(detail, sizeof detail, "%s", ti_error_str());
+            ti_error_set(TI_E_FORMAT, "%s: %s", in_path, detail);
         }
         goto out;
     }
 
-    rc = tiu_check_write(out_path);
-    if (rc != TIU_OK) goto out;
-    if (!tiu_g.dry_run) rc = tiu_io_write(out_path, out.data, out.len);
-    if (rc != TIU_OK) goto out;
+    rc = ti_check_write(out_path);
+    if (rc != TI_OK) goto out;
+    if (!ti_g.dry_run) rc = ti_io_write(out_path, out.data, out.len);
+    if (rc != TI_OK) goto out;
 
-    tiu_fmt_size(size, sizeof size, out.len);
-    if (!tiu_g.dry_run) {
-        tiu_progress("encoded %s -> %s (%s)", in_path,
+    ti_fmt_size(size, sizeof size, out.len);
+    if (!ti_g.dry_run) {
+        ti_progress("encoded %s -> %s (%s)", in_path,
                      strcmp(out_path, "-") ? out_path : "stdout", size);
     }
     if (json) rc = emit_json(in_path, out_path, out.len);
 
 out:
-    tiu_buf_free(&in);
-    tiu_buf_free(&out);
+    ti_buf_free(&in);
+    ti_buf_free(&out);
     return rc;
 }

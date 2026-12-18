@@ -11,8 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TIU_SHEET_MAX_COLS 26u
-#define TIU_SHEET_MAX_ROWS 9999u
+#define TI_SHEET_MAX_COLS 26u
+#define TI_SHEET_MAX_ROWS 9999u
 
 typedef struct {
     uint32_t row; /* 1-based */
@@ -21,11 +21,11 @@ typedef struct {
     size_t   len; /* byte length in text pool */
 } sheet_cell;
 
-static int append_lit(tiu_buf *b, const char *s) {
-    return tiu_buf_append(b, s, strlen(s));
+static int append_lit(ti_buf *b, const char *s) {
+    return ti_buf_append(b, s, strlen(s));
 }
 
-static int append_xml_escaped(tiu_buf *b, const char *s, size_t n) {
+static int append_xml_escaped(ti_buf *b, const char *s, size_t n) {
     size_t i, run = 0;
 
     for (i = 0; i < n; i++) {
@@ -38,23 +38,23 @@ static int append_xml_escaped(tiu_buf *b, const char *s, size_t n) {
         default:   continue;
         }
         if (i > run) {
-            int rc = tiu_buf_append(b, s + run, i - run);
-            if (rc != TIU_OK) return rc;
+            int rc = ti_buf_append(b, s + run, i - run);
+            if (rc != TI_OK) return rc;
         }
-        if (append_lit(b, rep) != TIU_OK) return TIU_E_IO;
+        if (append_lit(b, rep) != TI_OK) return TI_E_IO;
         run = i + 1;
     }
-    if (n > run) return tiu_buf_append(b, s + run, n - run);
-    return TIU_OK;
+    if (n > run) return ti_buf_append(b, s + run, n - run);
+    return TI_OK;
 }
 
 static int push_cell(sheet_cell **cells, size_t *count, size_t *cap,
                      uint32_t row, uint32_t col, size_t off, size_t len) {
-    if (len == 0) return TIU_OK;
+    if (len == 0) return TI_OK;
     if (*count == *cap) {
         size_t next = *cap ? (*cap * 2) : 32;
-        sheet_cell *grown = tiu_realloc(*cells, next * sizeof *grown);
-        if (grown == NULL) return TIU_E_IO;
+        sheet_cell *grown = ti_realloc(*cells, next * sizeof *grown);
+        if (grown == NULL) return TI_E_IO;
         *cells = grown;
         *cap = next;
     }
@@ -63,22 +63,22 @@ static int push_cell(sheet_cell **cells, size_t *count, size_t *cap,
     (*cells)[*count].off = off;
     (*cells)[*count].len = len;
     (*count)++;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Parse RFC-4180 CSV into sparse cells backed by `pool`. Rejects NUL bytes,
    unterminated quotes, >26 columns, and >9999 rows. */
-static int parse_csv(const uint8_t *src, size_t len, tiu_buf *pool,
+static int parse_csv(const uint8_t *src, size_t len, ti_buf *pool,
                      sheet_cell **cells_out, size_t *ncells_out) {
     sheet_cell *cells = NULL;
     size_t count = 0, cap = 0, i = 0;
     uint32_t row = 1, col = 0;
-    int rc = TIU_OK;
+    int rc = TI_OK;
 
     for (i = 0; i < len; i++) {
         if (src[i] == '\0') {
-            tiu_error_set(TIU_E_FORMAT, "csv contains a NUL byte");
-            return TIU_E_FORMAT;
+            ti_error_set(TI_E_FORMAT, "csv contains a NUL byte");
+            return TI_E_FORMAT;
         }
     }
 
@@ -87,14 +87,14 @@ static int parse_csv(const uint8_t *src, size_t len, tiu_buf *pool,
         size_t start_off = pool->len;
         bool quoted = false;
 
-        if (row > TIU_SHEET_MAX_ROWS) {
-            tiu_error_set(TIU_E_FORMAT, "csv exceeds %u rows", TIU_SHEET_MAX_ROWS);
-            rc = TIU_E_FORMAT;
+        if (row > TI_SHEET_MAX_ROWS) {
+            ti_error_set(TI_E_FORMAT, "csv exceeds %u rows", TI_SHEET_MAX_ROWS);
+            rc = TI_E_FORMAT;
             goto fail;
         }
-        if (col >= TIU_SHEET_MAX_COLS) {
-            tiu_error_set(TIU_E_FORMAT, "csv exceeds %u columns (A..Z)", TIU_SHEET_MAX_COLS);
-            rc = TIU_E_FORMAT;
+        if (col >= TI_SHEET_MAX_COLS) {
+            ti_error_set(TI_E_FORMAT, "csv exceeds %u columns (A..Z)", TI_SHEET_MAX_COLS);
+            rc = TI_E_FORMAT;
             goto fail;
         }
 
@@ -104,8 +104,8 @@ static int parse_csv(const uint8_t *src, size_t len, tiu_buf *pool,
             while (i < len) {
                 if (src[i] == '"') {
                     if (i + 1 < len && src[i + 1] == '"') {
-                        rc = tiu_buf_append(pool, "\"", 1);
-                        if (rc != TIU_OK) goto fail;
+                        rc = ti_buf_append(pool, "\"", 1);
+                        if (rc != TI_OK) goto fail;
                         i += 2;
                     } else {
                         i++;
@@ -113,20 +113,20 @@ static int parse_csv(const uint8_t *src, size_t len, tiu_buf *pool,
                         break;
                     }
                 } else {
-                    rc = tiu_buf_append(pool, &src[i], 1);
-                    if (rc != TIU_OK) goto fail;
+                    rc = ti_buf_append(pool, &src[i], 1);
+                    if (rc != TI_OK) goto fail;
                     i++;
                 }
             }
             if (quoted) {
-                tiu_error_set(TIU_E_FORMAT, "csv: unterminated quoted field on row %u", row);
-                rc = TIU_E_FORMAT;
+                ti_error_set(TI_E_FORMAT, "csv: unterminated quoted field on row %u", row);
+                rc = TI_E_FORMAT;
                 goto fail;
             }
             while (i < len && src[i] != ',' && src[i] != '\n' && src[i] != '\r') {
                 if (src[i] != ' ' && src[i] != '\t') {
-                    tiu_error_set(TIU_E_FORMAT, "csv: unexpected character after closing quote on row %u", row);
-                    rc = TIU_E_FORMAT;
+                    ti_error_set(TI_E_FORMAT, "csv: unexpected character after closing quote on row %u", row);
+                    rc = TI_E_FORMAT;
                     goto fail;
                 }
                 i++;
@@ -135,13 +135,13 @@ static int parse_csv(const uint8_t *src, size_t len, tiu_buf *pool,
             size_t run = i;
             while (i < len && src[i] != ',' && src[i] != '\n' && src[i] != '\r') i++;
             if (i > run) {
-                rc = tiu_buf_append(pool, src + run, i - run);
-                if (rc != TIU_OK) goto fail;
+                rc = ti_buf_append(pool, src + run, i - run);
+                if (rc != TI_OK) goto fail;
             }
         }
 
         rc = push_cell(&cells, &count, &cap, row, col, start_off, pool->len - start_off);
-        if (rc != TIU_OK) goto fail;
+        if (rc != TI_OK) goto fail;
 
         if (i < len && src[i] == ',') {
             col++;
@@ -157,14 +157,14 @@ static int parse_csv(const uint8_t *src, size_t len, tiu_buf *pool,
 
     *cells_out = cells;
     *ncells_out = count;
-    return TIU_OK;
+    return TI_OK;
 
 fail:
-    tiu_free(cells);
+    ti_free(cells);
     return rc;
 }
 
-int tiu_tns_build_sheet_prob(const uint8_t *src, size_t len, tiu_buf *prob_out) {
+int ti_tns_build_sheet_prob(const uint8_t *src, size_t len, ti_buf *prob_out) {
     static const char head[] =
         "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" "
         "ver=\"1.0\" pbname=\"Spreadsheet\"><sym></sym><card clay=\"0\" h1=\"10000\" "
@@ -195,44 +195,44 @@ int tiu_tns_build_sheet_prob(const uint8_t *src, size_t len, tiu_buf *prob_out) 
         "<ft:columnFlags>0</ft:columnFlags><ft:nvColumnWidth>0</ft:nvColumnWidth>"
         "</ft:column></ft:columns></ft:table></ft:functiontable>"
         "</wdgt></card></prob>";
-    tiu_buf pool;
+    ti_buf pool;
     sheet_cell *cells = NULL;
     size_t ncells = 0;
     int rc;
 
-    tiu_buf_init(&pool);
+    ti_buf_init(&pool);
     rc = parse_csv(src, len, &pool, &cells, &ncells);
-    if (rc != TIU_OK) goto done;
+    if (rc != TI_OK) goto done;
 
-    rc = tiu_buf_append(prob_out, head, sizeof head - 1);
-    for (uint32_t col = 0; rc == TIU_OK && col < TIU_SHEET_MAX_COLS; col++) {
+    rc = ti_buf_append(prob_out, head, sizeof head - 1);
+    for (uint32_t col = 0; rc == TI_OK && col < TI_SHEET_MAX_COLS; col++) {
         rc = append_lit(prob_out,
                         "<tb:column type=\"cell-column\">"
                         "<tb:columnWidthNative>70</tb:columnWidthNative>"
                         "<tb:columnWidth>70</tb:columnWidth>"
                         "<tb:columnFlags>0</tb:columnFlags><tb:cells>");
-        for (size_t i = 0; rc == TIU_OK && i < ncells; i++) {
+        for (size_t i = 0; rc == TI_OK && i < ncells; i++) {
             const char *txt;
             bool is_formula;
 
             if (cells[i].col != col) continue;
             txt = (const char *)pool.data + cells[i].off;
             is_formula = txt[0] == '=';
-            rc = tiu_buf_appendf(prob_out, "<tb:cell><tb:rowId>%u</tb:rowId><tb:formula>",
+            rc = ti_buf_appendf(prob_out, "<tb:cell><tb:rowId>%u</tb:rowId><tb:formula>",
                                  cells[i].row);
-            if (rc == TIU_OK) rc = append_xml_escaped(prob_out, txt, cells[i].len);
-            if (rc == TIU_OK) rc = append_lit(prob_out, "</tb:formula><tb:data>");
-            if (rc == TIU_OK && !is_formula) {
+            if (rc == TI_OK) rc = append_xml_escaped(prob_out, txt, cells[i].len);
+            if (rc == TI_OK) rc = append_lit(prob_out, "</tb:formula><tb:data>");
+            if (rc == TI_OK && !is_formula) {
                 rc = append_xml_escaped(prob_out, txt, cells[i].len);
             }
-            if (rc == TIU_OK) rc = append_lit(prob_out, "</tb:data></tb:cell>");
+            if (rc == TI_OK) rc = append_lit(prob_out, "</tb:data></tb:cell>");
         }
-        if (rc == TIU_OK) rc = append_lit(prob_out, "</tb:cells></tb:column>");
+        if (rc == TI_OK) rc = append_lit(prob_out, "</tb:cells></tb:column>");
     }
-    if (rc == TIU_OK) rc = tiu_buf_append(prob_out, tail, sizeof tail - 1);
+    if (rc == TI_OK) rc = ti_buf_append(prob_out, tail, sizeof tail - 1);
 
 done:
-    tiu_free(cells);
-    tiu_buf_free(&pool);
+    ti_free(cells);
+    ti_buf_free(&pool);
     return rc;
 }

@@ -1,5 +1,5 @@
-#ifndef TIU_IMGW_H
-#define TIU_IMGW_H
+#ifndef TI_IMGW_H
+#define TI_IMGW_H
 
 #include "common/buf.h"
 #include <stdint.h>
@@ -16,12 +16,12 @@
  * Called with the argv shape main.c produces: argv[0] is the first real
  * argument after the verb.
  */
-int tiu_cmd_img_add(int argc, char **argv);
-int tiu_cmd_img_rm(int argc, char **argv);
+int ti_cmd_img_add(int argc, char **argv);
+int ti_cmd_img_rm(int argc, char **argv);
 
 /* Read a standalone PNG or TI BMP file ("-" for stdin) and return a valid
    TI BMP payload in `bmp_out`. Outputs pixel dimensions when non-NULL. */
-int tiu_img_read_to_tibmp(const char *path, tiu_buf *bmp_out,
+int ti_img_read_to_tibmp(const char *path, ti_buf *bmp_out,
                           uint32_t *w_out, uint32_t *h_out);
 
 #endif

@@ -72,7 +72,7 @@ typedef struct {
     bool large;
 } create_model;
 
-/* Names come from tiu_flash_model_name(): a model is only here if `flash info`
+/* Names come from ti_flash_model_name(): a model is only here if `flash info`
    already knows how to print it. 0x0C with revision 0 is the Clickpad CAS, a
    different model, so the touchpad CAS carries revision 2. */
 static const create_model k_models[] = {
@@ -90,7 +90,7 @@ static int bad(const char *fmt, ...) {
     va_end(ap);
     fputs("\nusage: ti flash create --model MODEL -o IMAGE [-f] [-n] [--json]\n", stderr);
     fputs("models: touchpad, touchpad-cas, cx, cx-cas\n", stderr);
-    return TIU_E_USAGE;
+    return TI_E_USAGE;
 }
 
 static bool read_yes(void) {
@@ -110,21 +110,21 @@ static const create_model *find_model(const char *name) {
    table above: a changed mapping must fail loudly, not produce an image whose
    own inspection disagrees with the name it was created under. */
 static bool model_agrees_with_flash(const create_model *m) {
-    tiu_flash_manuf manuf;
+    ti_flash_manuf manuf;
     char name[64];
 
     memset(&manuf, 0, sizeof manuf);
-    manuf.generation = TIU_FLASH_GEN_LEGACY;
+    manuf.generation = TI_FLASH_GEN_LEGACY;
     manuf.product_known = true;
     manuf.product = m->product;
     manuf.revision = m->revision;
     manuf.features_present = m->large;
     manuf.features = CREATE_FEATURES;
-    return tiu_flash_model_name(&manuf, name, sizeof name) && strcmp(name, m->display) == 0;
+    return ti_flash_model_name(&manuf, name, sizeof name) && strcmp(name, m->display) == 0;
 }
 
 static size_t extent_bytes(const create_model *m) {
-    return (size_t)(m->large ? TIU_FLASH_SIZE_LARGE : TIU_FLASH_SIZE_SMALL);
+    return (size_t)(m->large ? TI_FLASH_SIZE_LARGE : TI_FLASH_SIZE_SMALL);
 }
 
 /* ---- ECC ----------------------------------------------------------------- */
@@ -149,7 +149,7 @@ static uint32_t parity32(uint32_t v) {
    the 32 bits of the all-words fold (low half, alternating bytes, nibbles, bit
    pairs, single bits). Each group is stored as a pair of equal bits, and the
    chunk's own parity selects between the pairs and their complements. */
-void tiu_flash_ecc(const uint8_t *data, uint8_t ecc[3]) {
+void ti_flash_ecc(const uint8_t *data, uint8_t ecc[3]) {
     static const uint32_t k_bit_groups[5] = {
         0x0000FFFFu, 0x00FF00FFu, 0x0F0F0F0Fu, 0x33333333u, 0x55555555u
     };
@@ -158,7 +158,7 @@ void tiu_flash_ecc(const uint8_t *data, uint8_t ecc[3]) {
     int g;
 
     for (i = 0; i < 128; i++) {
-        word[i] = tiu_rd32le(data + 4 * i);
+        word[i] = ti_rd32le(data + 4 * i);
         all ^= word[i];
     }
     for (g = 6; g >= 0; g--) {
@@ -186,7 +186,7 @@ static void fix_page_ecc(uint8_t *page, const create_model *m) {
     for (i = 0; i < chunks; i++) {
         uint8_t *slot = m->large ? page + CREATE_LARGE_ECC + CREATE_ECC_STRIDE * i
                                  : page + CREATE_SMALL_ECC;
-        tiu_flash_ecc(page + 0x200u * i, slot);
+        ti_flash_ecc(page + 0x200u * i, slot);
     }
 }
 
@@ -194,23 +194,23 @@ static void fix_page_ecc(uint8_t *page, const create_model *m) {
 
 static int create_image(const create_model *m, uint8_t **out, size_t *out_len) {
     size_t size = extent_bytes(m);
-    uint8_t *img = tiu_alloc(size);
+    uint8_t *img = ti_alloc(size);
     uint8_t *bootdata;
 
-    if (!img) return TIU_E_IO;
+    if (!img) return TI_E_IO;
     memset(img, 0xFF, size);
 
-    tiu_wr32le(img, CREATE_MANUF_MAGIC);
+    ti_wr32le(img, CREATE_MANUF_MAGIC);
     fix_page_ecc(img, m);
-    tiu_wr16le(img + OFF_PRODUCT, m->product);
-    tiu_wr16le(img + OFF_REVISION, m->revision);
+    ti_wr16le(img + OFF_PRODUCT, m->product);
+    ti_wr16le(img + OFF_REVISION, m->revision);
     if (m->large) {
-        tiu_wr32le(img + OFF_EXT_SIG, CREATE_EXT_SIGNATURE);
-        tiu_wr32le(img + OFF_EXT_FEATURES, CREATE_FEATURES);
-        tiu_wr32le(img + OFF_EXT_DIAGS, CREATE_WORD_DIAGS);
-        tiu_wr32le(img + OFF_EXT_BOOT2, CREATE_WORD_BOOT2);
-        tiu_wr32le(img + OFF_EXT_BOOTDATA, CREATE_WORD_BOOTDATA);
-        tiu_wr32le(img + OFF_EXT_FS, CREATE_WORD_FS);
+        ti_wr32le(img + OFF_EXT_SIG, CREATE_EXT_SIGNATURE);
+        ti_wr32le(img + OFF_EXT_FEATURES, CREATE_FEATURES);
+        ti_wr32le(img + OFF_EXT_DIAGS, CREATE_WORD_DIAGS);
+        ti_wr32le(img + OFF_EXT_BOOT2, CREATE_WORD_BOOT2);
+        ti_wr32le(img + OFF_EXT_BOOTDATA, CREATE_WORD_BOOTDATA);
+        ti_wr32le(img + OFF_EXT_FS, CREATE_WORD_FS);
     }
     fix_page_ecc(img + OFF_MANUF_PAGE, m);
 
@@ -218,62 +218,62 @@ static int create_image(const create_model *m, uint8_t **out, size_t *out_len) {
        of the page left erased. */
     bootdata = img + (m->large ? OFF_BOOTDATA_LARGE : OFF_BOOTDATA_SMALL);
     memset(bootdata, 0x00, 0x200);
-    tiu_wr32le(bootdata, CREATE_BOOTDATA_MAGIC);
+    ti_wr32le(bootdata, CREATE_BOOTDATA_MAGIC);
     fix_page_ecc(bootdata, m);
 
     *out = img;
     *out_len = size;
-    return TIU_OK;
+    return TI_OK;
 }
 
 static int json_document(const create_model *m, const char *out_path, size_t size) {
-    tiu_json j;
+    ti_json j;
 
-    tiu_json_init(&j);
-    tiu_json_obj_open(&j);
-    tiu_json_key(&j, "file");
-    tiu_json_str(&j, out_path);
-    tiu_json_key(&j, "model");
-    tiu_json_str(&j, m->display);
-    tiu_json_key(&j, "product");
-    tiu_json_uint(&j, m->product);
-    tiu_json_key(&j, "revision");
-    tiu_json_uint(&j, m->revision);
+    ti_json_init(&j);
+    ti_json_obj_open(&j);
+    ti_json_key(&j, "file");
+    ti_json_str(&j, out_path);
+    ti_json_key(&j, "model");
+    ti_json_str(&j, m->display);
+    ti_json_key(&j, "product");
+    ti_json_uint(&j, m->product);
+    ti_json_key(&j, "revision");
+    ti_json_uint(&j, m->revision);
     if (m->large) {
-        tiu_json_key(&j, "features");
-        tiu_json_uint(&j, CREATE_FEATURES);
+        ti_json_key(&j, "features");
+        ti_json_uint(&j, CREATE_FEATURES);
     }
-    tiu_json_key(&j, "size_bytes");
-    tiu_json_uint(&j, size);
-    tiu_json_key(&j, "page_data_bytes");
-    tiu_json_uint(&j, m->large ? CREATE_LARGE_DATA : CREATE_SMALL_DATA);
-    tiu_json_key(&j, "page_oob_bytes");
-    tiu_json_uint(&j, m->large ? CREATE_LARGE_OOB : CREATE_SMALL_OOB);
-    tiu_json_key(&j, "dry_run");
-    tiu_json_bool(&j, tiu_g.dry_run);
-    tiu_json_obj_close(&j);
-    if (tiu_json_failed(&j)) {
-        tiu_json_free(&j);
-        tiu_error_set(TIU_E_FORMAT, "cannot build the JSON document");
-        return TIU_E_FORMAT;
+    ti_json_key(&j, "size_bytes");
+    ti_json_uint(&j, size);
+    ti_json_key(&j, "page_data_bytes");
+    ti_json_uint(&j, m->large ? CREATE_LARGE_DATA : CREATE_SMALL_DATA);
+    ti_json_key(&j, "page_oob_bytes");
+    ti_json_uint(&j, m->large ? CREATE_LARGE_OOB : CREATE_SMALL_OOB);
+    ti_json_key(&j, "dry_run");
+    ti_json_bool(&j, ti_g.dry_run);
+    ti_json_obj_close(&j);
+    if (ti_json_failed(&j)) {
+        ti_json_free(&j);
+        ti_error_set(TI_E_FORMAT, "cannot build the JSON document");
+        return TI_E_FORMAT;
     }
-    if (printf("%s\n", tiu_json_text(&j)) < 0) {
-        tiu_json_free(&j);
-        tiu_error_set(TIU_E_IO, "write error on stdout");
-        return TIU_E_IO;
+    if (printf("%s\n", ti_json_text(&j)) < 0) {
+        ti_json_free(&j);
+        ti_error_set(TI_E_IO, "write error on stdout");
+        return TI_E_IO;
     }
-    tiu_json_free(&j);
-    return TIU_OK;
+    ti_json_free(&j);
+    return TI_OK;
 }
 
-int tiu_cmd_flash_create(int argc, char **argv) {
+int ti_cmd_flash_create(int argc, char **argv) {
     const create_model *model = NULL;
     const char *model_arg = NULL, *out_path = NULL;
-    bool force = false, json = tiu_g.json, opts = true, to_stdout;
+    bool force = false, json = ti_g.json, opts = true, to_stdout;
     uint8_t *img = NULL;
     size_t size, img_len = 0;
     struct stat st;
-    int rc = TIU_OK, i;
+    int rc = TI_OK, i;
 
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
@@ -284,7 +284,7 @@ int tiu_cmd_flash_create(int argc, char **argv) {
         if (opts && a[0] == '-' && a[1] != '\0') {
             if (!strcmp(a, "--json")) {
                 json = true;
-                tiu_g.json = true;
+                ti_g.json = true;
                 continue;
             }
             if (!strcmp(a, "-f") || !strcmp(a, "--force")) {
@@ -292,7 +292,7 @@ int tiu_cmd_flash_create(int argc, char **argv) {
                 continue;
             }
             if (!strcmp(a, "-n") || !strcmp(a, "--dry-run")) {
-                tiu_g.dry_run = true;
+                ti_g.dry_run = true;
                 continue;
             }
             if (!strcmp(a, "-o") || !strcmp(a, "--output")) {
@@ -325,9 +325,9 @@ int tiu_cmd_flash_create(int argc, char **argv) {
     model = find_model(model_arg);
     if (!model) return bad("unknown model: %s", model_arg);
     if (!model_agrees_with_flash(model)) {
-        tiu_error_set(TIU_E_FORMAT, "internal: %s does not match flash.c's model table",
+        ti_error_set(TI_E_FORMAT, "internal: %s does not match flash.c's model table",
                       model->name);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
     if (!out_path) return bad("missing -o IMAGE");
     if (!out_path[0]) return bad("empty output path");
@@ -336,39 +336,39 @@ int tiu_cmd_flash_create(int argc, char **argv) {
     size = extent_bytes(model);
 
     /* Replacing an existing image destroys it: -f or an answer first. */
-    if (!force && !tiu_g.dry_run && !to_stdout && stat(out_path, &st) == 0) {
+    if (!force && !ti_g.dry_run && !to_stdout && stat(out_path, &st) == 0) {
         if (!isatty(STDIN_FILENO)) return bad("%s exists: pass -f to replace it", out_path);
         fprintf(stderr, "ti: replace %s [y/N] ", out_path);
         fflush(stderr);
         if (!read_yes()) {
-            tiu_error_set(TIU_E_USAGE, "aborted");
-            return TIU_E_USAGE;
+            ti_error_set(TI_E_USAGE, "aborted");
+            return TI_E_USAGE;
         }
     }
 
-    if (!tiu_g.dry_run) {
+    if (!ti_g.dry_run) {
         rc = create_image(model, &img, &img_len);
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
     }
-    rc = tiu_check_write(to_stdout ? NULL : out_path);
-    if (rc == TIU_OK && !tiu_g.dry_run) rc = tiu_write_atomic(out_path, img, img_len);
-    if (rc != TIU_OK) {
-        tiu_free(img);
+    rc = ti_check_write(to_stdout ? NULL : out_path);
+    if (rc == TI_OK && !ti_g.dry_run) rc = ti_write_atomic(out_path, img, img_len);
+    if (rc != TI_OK) {
+        ti_free(img);
         return rc;
     }
 
     if (json) {
         rc = json_document(model, out_path, size);
-    } else if (tiu_g.dry_run) {
+    } else if (ti_g.dry_run) {
         char human[24];
-        tiu_fmt_size(human, sizeof human, size);
-        tiu_progress("would create a %s image (%s) at %s", model->display, human,
+        ti_fmt_size(human, sizeof human, size);
+        ti_progress("would create a %s image (%s) at %s", model->display, human,
                      to_stdout ? "stdout" : out_path);
     } else {
         char human[24];
-        tiu_fmt_size(human, sizeof human, size);
-        tiu_progress("wrote %s: %s, %s", to_stdout ? "stdout" : out_path, model->display, human);
+        ti_fmt_size(human, sizeof human, size);
+        ti_progress("wrote %s: %s, %s", to_stdout ? "stdout" : out_path, model->display, human);
     }
-    tiu_free(img);
+    ti_free(img);
     return rc;
 }

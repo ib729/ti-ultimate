@@ -10,8 +10,8 @@
 
 /* des.h is frozen and offers only the encrypt direction, but the method-13
    header has to be 3DES-decrypted on read. This is the inverse of
-   tiu_des3_ecb_encrypt; m13.c declares it too. */
-void tiu_des3_ecb_decrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t out[8]);
+   ti_des3_ecb_encrypt; m13.c declares it too. */
+void ti_des3_ecb_decrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t out[8]);
 
 /* ---- published constants ------------------------------------------------ */
 
@@ -140,12 +140,12 @@ static const uint8_t SBOX[8][64] = {
 
 /* Big-endian block <-> integer, via the shared endian helpers. */
 static uint64_t load_be64(const uint8_t *p) {
-    return ((uint64_t)tiu_rd32be(p) << 32) | tiu_rd32be(p + 4);
+    return ((uint64_t)ti_rd32be(p) << 32) | ti_rd32be(p + 4);
 }
 
 static void store_be64(uint8_t *p, uint64_t v) {
-    tiu_wr32be(p, (uint32_t)(v >> 32));
-    tiu_wr32be(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
+    ti_wr32be(p, (uint32_t)(v >> 32));
+    ti_wr32be(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
 }
 
 /* Take bits tab[0..n) of v (tab entries are 1-based, bit 1 = MSB of a
@@ -203,13 +203,13 @@ static void des_block(const des_keymat *ks, const uint8_t in[8], uint8_t out[8],
 
 /* ---- public API --------------------------------------------------------- */
 
-void tiu_des_encrypt_block(const uint8_t key[8], const uint8_t in[8], uint8_t out[8]) {
+void ti_des_encrypt_block(const uint8_t key[8], const uint8_t in[8], uint8_t out[8]) {
     des_keymat ks;
     des_schedule(key, &ks);
     des_block(&ks, in, out, 0);
 }
 
-void tiu_des3_ecb_encrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t out[8]) {
+void ti_des3_ecb_encrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t out[8]) {
     des_keymat k0, k1, k2;
     uint8_t tmp[8];
     des_schedule(key24, &k0);
@@ -221,7 +221,7 @@ void tiu_des3_ecb_encrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t 
 }
 
 /* EDE in the decrypt direction: DES-decrypt k2, DES-encrypt k1, DES-decrypt k0. */
-void tiu_des3_ecb_decrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t out[8]) {
+void ti_des3_ecb_decrypt(const uint8_t key24[24], const uint8_t in[8], uint8_t out[8]) {
     des_keymat k0, k1, k2;
     uint8_t tmp[8];
     des_schedule(key24, &k0);
@@ -240,7 +240,7 @@ static uint8_t odd_parity7(unsigned v) {
     return (uint8_t)((v << 1) | ((ones & 1u) ? 0u : 1u));
 }
 
-void tiu_des_expand_keymat(const uint8_t keymat[21], uint8_t key24[24]) {
+void ti_des_expand_keymat(const uint8_t keymat[21], uint8_t key24[24]) {
     unsigned k;
     for (k = 0; k < 3; k++) {
         const uint8_t *src = keymat + k * 7;

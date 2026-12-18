@@ -5,7 +5,7 @@
 #include "dev/transport.h"
 #include "dev/cx2.h"
 
-#ifdef TIU_HAVE_LIBUSB
+#ifdef TI_HAVE_LIBUSB
 
 #include "cli.h"
 #include "common/err.h"
@@ -23,15 +23,15 @@
    CX II-T (NavNet SE underneath) enumerates as 0xE022. Nothing else tells them
    apart before the first byte is exchanged, so both are opened here and the
    session layer decides which wire runs on top of the bytes. */
-#define TIU_USB_VID         0x0451
-#define TIU_USB_PID_CLASSIC 0xE012
-#define TIU_USB_PID_CX2     TIU_NN_PID_CX2
+#define TI_USB_VID         0x0451
+#define TI_USB_PID_CLASSIC 0xE012
+#define TI_USB_PID_CX2     TI_NN_PID_CX2
 
 /* The device offers one configuration (bus powered, 100 mA) so its value is a
    format fact. The interface is *not* a format fact: recovery firmware may
    enumerate differently, so the interface and both endpoints are discovered
    from the descriptors on every open. */
-#define TIU_USB_CONFIG 1
+#define TI_USB_CONFIG 1
 
 /* The device answers a fresh command within a second or two, but it can be busy
    finishing a previous transfer, so the first bulk read of a request gets a
@@ -39,9 +39,9 @@
    to prove the device has not stalled, and a short read is harmless: every
    caller loops, so a tight window costs extra reads instead of lost bytes and
    keeps a one-second wait off the end of every message. */
-#define TIU_USB_FIRST_READ_MS 10000u
-#define TIU_USB_CHUNK_MS      50u
-#define TIU_USB_WRITE_MS      10000u
+#define TI_USB_FIRST_READ_MS 10000u
+#define TI_USB_CHUNK_MS      50u
+#define TI_USB_WRITE_MS      10000u
 
 typedef struct {
     libusb_context       *lctx;
@@ -51,13 +51,13 @@ typedef struct {
     int                   iface;
     uint16_t              vid;
     uint16_t              pid;
-} tiu_usb_dev;
+} ti_usb_dev;
 
 /* One place to turn a libusb return code into a device error plus a readable
    message. libusb_error_name() never returns NULL. */
 static int usb_fail(const char *what, int rc) {
-    tiu_error_set(TIU_E_DEVICE, "%s: %s", what, libusb_error_name(rc));
-    return TIU_E_DEVICE;
+    ti_error_set(TI_E_DEVICE, "%s: %s", what, libusb_error_name(rc));
+    return TI_E_DEVICE;
 }
 
 /* Pick the first bulk IN and the first bulk OUT endpoint of the first alternate
@@ -96,11 +96,11 @@ static int usb_find_bulk_pair(const struct libusb_config_descriptor *cfg,
                 *iface = alt->bInterfaceNumber;
                 *ep_in = in;
                 *ep_out = out;
-                return TIU_OK;
+                return TI_OK;
             }
         }
     }
-    return TIU_E_DEVICE;
+    return TI_E_DEVICE;
 }
 
 static int usb_discover(libusb_device_handle *dev, int *iface,
@@ -120,16 +120,16 @@ static int usb_discover(libusb_device_handle *dev, int *iface,
     }
     rc = usb_find_bulk_pair(cfg, iface, ep_in, ep_out);
     libusb_free_config_descriptor(cfg);
-    if (rc != TIU_OK) {
-        tiu_error_set(TIU_E_DEVICE, "USB interface has no bulk endpoint pair");
-        return TIU_E_DEVICE;
+    if (rc != TI_OK) {
+        ti_error_set(TI_E_DEVICE, "USB interface has no bulk endpoint pair");
+        return TI_E_DEVICE;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Walk the bus for 0451:e012 or 0451:e022 and open the first match. Bus order
    decides when two calculators are attached; the CLI drives one at a time. */
-static int usb_open_matching(tiu_usb_dev *h) {
+static int usb_open_matching(ti_usb_dev *h) {
     libusb_device **list = NULL;
     ssize_t count;
     ssize_t i;
@@ -148,10 +148,10 @@ static int usb_open_matching(tiu_usb_dev *h) {
         if (libusb_get_device_descriptor(list[i], &dd) != 0) {
             continue;
         }
-        if (dd.idVendor != TIU_USB_VID) {
+        if (dd.idVendor != TI_USB_VID) {
             continue;
         }
-        if (dd.idProduct != TIU_USB_PID_CLASSIC && dd.idProduct != TIU_USB_PID_CX2) {
+        if (dd.idProduct != TI_USB_PID_CLASSIC && dd.idProduct != TI_USB_PID_CX2) {
             continue;
         }
         rc = libusb_open(list[i], &dev);
@@ -168,22 +168,22 @@ static int usb_open_matching(tiu_usb_dev *h) {
 
     if (!opened) {
         if (denied > 0) {
-            tiu_error_set(TIU_E_DEVICE,
+            ti_error_set(TI_E_DEVICE,
                           "TI-Nspire is attached but cannot be opened (permissions, or in use)");
         } else {
-            tiu_error_set(TIU_E_DEVICE, "no TI-Nspire found (USB 0451:e012 or 0451:e022)");
+            ti_error_set(TI_E_DEVICE, "no TI-Nspire found (USB 0451:e012 or 0451:e022)");
         }
-        return TIU_E_DEVICE;
+        return TI_E_DEVICE;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
-static int usb_claim(tiu_usb_dev *h) {
+static int usb_claim(ti_usb_dev *h) {
     int cfg = 0;
     int rc;
 
-    if (libusb_get_configuration(h->dev, &cfg) == 0 && cfg != TIU_USB_CONFIG) {
-        rc = libusb_set_configuration(h->dev, TIU_USB_CONFIG);
+    if (libusb_get_configuration(h->dev, &cfg) == 0 && cfg != TI_USB_CONFIG) {
+        rc = libusb_set_configuration(h->dev, TI_USB_CONFIG);
         if (rc != 0) {
             return usb_fail("cannot select USB configuration", rc);
         }
@@ -196,7 +196,7 @@ static int usb_claim(tiu_usb_dev *h) {
         return usb_fail("cannot reset USB device", rc);
     }
     rc = usb_discover(h->dev, &h->iface, &h->ep_in, &h->ep_out);
-    if (rc != TIU_OK) {
+    if (rc != TI_OK) {
         return rc;
     }
     /* A kernel driver on the interface (usb-storage style) has to go before the
@@ -209,10 +209,10 @@ static int usb_claim(tiu_usb_dev *h) {
     if (rc != 0) {
         return usb_fail("cannot claim USB interface (permissions, or in use)", rc);
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
-static void usb_destroy(tiu_usb_dev *h) {
+static void usb_destroy(ti_usb_dev *h) {
     if (h == NULL) {
         return;
     }
@@ -225,39 +225,39 @@ static void usb_destroy(tiu_usb_dev *h) {
     if (h->lctx != NULL) {
         libusb_exit(h->lctx);
     }
-    tiu_free(h);
+    ti_free(h);
 }
 
 static int usb_open(void **ctx) {
-    tiu_usb_dev *h;
+    ti_usb_dev *h;
     int rc;
 
     if (ctx == NULL) {
-        tiu_error_set(TIU_E_USAGE, "usb open: no context pointer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "usb open: no context pointer");
+        return TI_E_USAGE;
     }
     *ctx = NULL;
-    h = tiu_zalloc(sizeof *h);
+    h = ti_zalloc(sizeof *h);
     if (h == NULL) {
-        return TIU_E_IO;        /* tiu_zalloc already described the failure */
+        return TI_E_IO;        /* ti_zalloc already described the failure */
     }
     h->iface = -1;
 
     rc = libusb_init(&h->lctx);
     if (rc != 0) {
-        tiu_free(h);
+        ti_free(h);
         return usb_fail("cannot initialise libusb", rc);
     }
     rc = usb_open_matching(h);
-    if (rc == TIU_OK) {
+    if (rc == TI_OK) {
         rc = usb_claim(h);
     }
-    if (rc != TIU_OK) {
+    if (rc != TI_OK) {
         usb_destroy(h);
         return rc;
     }
     *ctx = h;
-    return TIU_OK;
+    return TI_OK;
 }
 
 static void usb_close(void *ctx) {
@@ -265,7 +265,7 @@ static void usb_close(void *ctx) {
 }
 
 static int usb_write(void *ctx, const void *buf, size_t len, size_t *done) {
-    tiu_usb_dev *h = ctx;
+    ti_usb_dev *h = ctx;
     const uint8_t *src = buf;
     size_t sent = 0;
 
@@ -273,12 +273,12 @@ static int usb_write(void *ctx, const void *buf, size_t len, size_t *done) {
         *done = 0;
     }
     if (h == NULL) {
-        tiu_error_set(TIU_E_DEVICE, "usb write: device is not open");
-        return TIU_E_DEVICE;
+        ti_error_set(TI_E_DEVICE, "usb write: device is not open");
+        return TI_E_DEVICE;
     }
     if (buf == NULL && len > 0) {
-        tiu_error_set(TIU_E_USAGE, "usb write of %zu bytes with no buffer", len);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "usb write of %zu bytes with no buffer", len);
+        return TI_E_USAGE;
     }
     while (sent < len) {
         size_t left = len - sent;
@@ -289,7 +289,7 @@ static int usb_write(void *ctx, const void *buf, size_t len, size_t *done) {
         /* libusb wants a writable pointer even for an OUT transfer, which it
            only reads from. */
         rc = libusb_bulk_transfer(h->dev, h->ep_out, (unsigned char *)(src + sent),
-                                  want, &moved, TIU_USB_WRITE_MS);
+                                  want, &moved, TI_USB_WRITE_MS);
         if (rc != 0) {
             if (done != NULL) {
                 *done = sent;
@@ -300,33 +300,33 @@ static int usb_write(void *ctx, const void *buf, size_t len, size_t *done) {
             if (done != NULL) {
                 *done = sent;
             }
-            tiu_error_set(TIU_E_DEVICE, "USB write stalled at byte %zu", sent);
-            return TIU_E_DEVICE;
+            ti_error_set(TI_E_DEVICE, "USB write stalled at byte %zu", sent);
+            return TI_E_DEVICE;
         }
         sent += (size_t)moved;
     }
     if (done != NULL) {
         *done = sent;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 static int usb_read(void *ctx, void *buf, size_t len, size_t *got) {
-    tiu_usb_dev *h = ctx;
+    ti_usb_dev *h = ctx;
     uint8_t *dst = buf;
     size_t have = 0;
-    unsigned int timeout = TIU_USB_FIRST_READ_MS;
+    unsigned int timeout = TI_USB_FIRST_READ_MS;
 
     if (got != NULL) {
         *got = 0;
     }
     if (h == NULL) {
-        tiu_error_set(TIU_E_DEVICE, "usb read: device is not open");
-        return TIU_E_DEVICE;
+        ti_error_set(TI_E_DEVICE, "usb read: device is not open");
+        return TI_E_DEVICE;
     }
     if (buf == NULL && len > 0) {
-        tiu_error_set(TIU_E_USAGE, "usb read of %zu bytes with no buffer", len);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "usb read of %zu bytes with no buffer", len);
+        return TI_E_USAGE;
     }
     while (have < len) {
         size_t left = len - have;
@@ -342,7 +342,7 @@ static int usb_read(void *ctx, void *buf, size_t len, size_t *got) {
             have += (size_t)moved;
             /* One USB burst can be shorter than the frame being read, so keep
                asking for the rest, but only with the continuation window. */
-            timeout = TIU_USB_CHUNK_MS;
+            timeout = TI_USB_CHUNK_MS;
             continue;
         }
         if (rc == LIBUSB_ERROR_TIMEOUT) {
@@ -355,23 +355,23 @@ static int usb_read(void *ctx, void *buf, size_t len, size_t *got) {
             break;
         }
         if (rc == LIBUSB_ERROR_NO_DEVICE) {
-            tiu_error_set(TIU_E_DEVICE, "device was unplugged");
-            return TIU_E_DEVICE;
+            ti_error_set(TI_E_DEVICE, "device was unplugged");
+            return TI_E_DEVICE;
         }
         return usb_fail("USB read failed", rc);
     }
     if (got != NULL) {
         *got = have;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 static int usb_ids(void *ctx, uint16_t *vid, uint16_t *pid) {
-    tiu_usb_dev *h = ctx;
+    ti_usb_dev *h = ctx;
 
     if (h == NULL) {
-        tiu_error_set(TIU_E_DEVICE, "usb: device is not open");
-        return TIU_E_DEVICE;
+        ti_error_set(TI_E_DEVICE, "usb: device is not open");
+        return TI_E_DEVICE;
     }
     if (vid != NULL) {
         *vid = h->vid;
@@ -379,10 +379,10 @@ static int usb_ids(void *ctx, uint16_t *vid, uint16_t *pid) {
     if (pid != NULL) {
         *pid = h->pid;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
-static const tiu_transport_ops usb_ops = {
+static const ti_transport_ops usb_ops = {
     "usb",
     usb_open,
     usb_close,
@@ -391,15 +391,15 @@ static const tiu_transport_ops usb_ops = {
     usb_ids
 };
 
-const tiu_transport_ops *tiu_transport_usb(void) {
+const ti_transport_ops *ti_transport_usb(void) {
     return &usb_ops;
 }
 
-#else /* !TIU_HAVE_LIBUSB */
+#else /* !TI_HAVE_LIBUSB */
 
 /* No libusb headers at build time: no backend, no half-working backend. */
-const tiu_transport_ops *tiu_transport_usb(void) {
+const ti_transport_ops *ti_transport_usb(void) {
     return NULL;
 }
 
-#endif /* TIU_HAVE_LIBUSB */
+#endif /* TI_HAVE_LIBUSB */

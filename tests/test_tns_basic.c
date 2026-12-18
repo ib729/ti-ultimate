@@ -52,31 +52,31 @@ static void put_file(const char *name, const void *data, size_t len) {
 }
 
 static char *entry_text(const char *tns_path, const char *entry_name) {
-    tiu_buf raw, stored, plain;
-    tiu_zip z;
-    const tiu_zip_entry *e;
+    ti_buf raw, stored, plain;
+    ti_zip z;
+    const ti_zip_entry *e;
     char *s = NULL;
 
-    tiu_buf_init(&raw);
-    tiu_buf_init(&stored);
-    tiu_buf_init(&plain);
+    ti_buf_init(&raw);
+    ti_buf_init(&stored);
+    ti_buf_init(&plain);
     memset(&z, 0, sizeof z);
-    if (tiu_buf_read_file(tns_path, &raw) != TIU_OK) goto done;
-    if (tiu_zip_open(raw.data, raw.len, &z) != TIU_OK) goto done;
-    e = tiu_zip_find(&z, entry_name);
-    if (e && tiu_zip_raw(&z, e, &stored) == TIU_OK &&
-        tiu_tns_decode_entry(e, &stored, TIU_TNS_MAX_PLAIN, &plain) == TIU_OK) {
+    if (ti_buf_read_file(tns_path, &raw) != TI_OK) goto done;
+    if (ti_zip_open(raw.data, raw.len, &z) != TI_OK) goto done;
+    e = ti_zip_find(&z, entry_name);
+    if (e && ti_zip_raw(&z, e, &stored) == TI_OK &&
+        ti_tns_decode_entry(e, &stored, TI_TNS_MAX_PLAIN, &plain) == TI_OK) {
         s = malloc(plain.len + 1);
         if (s) {
             if (plain.len) memcpy(s, plain.data, plain.len);
             s[plain.len] = '\0';
         }
     }
-    tiu_zip_close(&z);
+    ti_zip_close(&z);
 done:
-    tiu_buf_free(&raw);
-    tiu_buf_free(&stored);
-    tiu_buf_free(&plain);
+    ti_buf_free(&raw);
+    ti_buf_free(&stored);
+    ti_buf_free(&plain);
     return s;
 }
 
@@ -96,7 +96,7 @@ static void test_basic_prgm_define(void) {
 
     {
         char *a[] = { in, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(4, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(4, a) == TI_OK);
     }
     prob = entry_text(out, "Problem1.xml");
     CHECK(prob != NULL);
@@ -126,7 +126,7 @@ static void test_basic_func_and_fallback_name(void) {
 
     {
         char *a[] = { in, (char *)"--type", (char *)"basic", (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(6, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(6, a) == TI_OK);
     }
     prob = entry_text(out, "Problem1.xml");
     CHECK(prob != NULL);
@@ -140,11 +140,11 @@ static void test_basic_func_and_fallback_name(void) {
 }
 
 static void test_basic_edge_cases(void) {
-    tiu_buf out;
+    ti_buf out;
 
     /* Empty input produces a valid empty Prgm skeleton. */
-    tiu_buf_init(&out);
-    CHECK(tiu_tns_build_basic_prob("-", (const uint8_t *)"", 0, &out) == TIU_OK);
+    ti_buf_init(&out);
+    CHECK(ti_tns_build_basic_prob("-", (const uint8_t *)"", 0, &out) == TI_OK);
     CHECK(out.len > 0);
     if (out.len > 0) {
         char *s = malloc(out.len + 1);
@@ -156,12 +156,12 @@ static void test_basic_edge_cases(void) {
             free(s);
         }
     }
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
 
     /* NUL byte is rejected cleanly. */
-    tiu_buf_init(&out);
-    CHECK(tiu_tns_build_basic_prob("a.tib", (const uint8_t *)"a\0b", 3, &out) == TIU_E_FORMAT);
-    tiu_buf_free(&out);
+    ti_buf_init(&out);
+    CHECK(ti_tns_build_basic_prob("a.tib", (const uint8_t *)"a\0b", 3, &out) == TI_E_FORMAT);
+    ti_buf_free(&out);
 }
 
 int main(void) {

@@ -25,11 +25,11 @@ typedef struct {
     size_t      len;
 } basic_line;
 
-static int append_lit(tiu_buf *b, const char *s) {
-    return tiu_buf_append(b, s, strlen(s));
+static int append_lit(ti_buf *b, const char *s) {
+    return ti_buf_append(b, s, strlen(s));
 }
 
-static int append_xml_escaped(tiu_buf *b, const char *s, size_t n) {
+static int append_xml_escaped(ti_buf *b, const char *s, size_t n) {
     size_t i, run = 0;
 
     for (i = 0; i < n; i++) {
@@ -42,17 +42,17 @@ static int append_xml_escaped(tiu_buf *b, const char *s, size_t n) {
         default:   continue;
         }
         if (i > run) {
-            int rc = tiu_buf_append(b, s + run, i - run);
-            if (rc != TIU_OK) return rc;
+            int rc = ti_buf_append(b, s + run, i - run);
+            if (rc != TI_OK) return rc;
         }
         {
-            int rc = tiu_buf_append(b, rep, strlen(rep));
-            if (rc != TIU_OK) return rc;
+            int rc = ti_buf_append(b, rep, strlen(rep));
+            if (rc != TI_OK) return rc;
         }
         run = i + 1;
     }
-    if (n > run) return tiu_buf_append(b, s + run, n - run);
-    return TIU_OK;
+    if (n > run) return ti_buf_append(b, s + run, n - run);
+    return TI_OK;
 }
 
 static size_t utf8_chars(const char *s, size_t n) {
@@ -99,7 +99,7 @@ static bool is_ident_char(unsigned char c) {
 /* Derive a legal TI-Basic symbol name from the input filename when no Define
    line names one explicitly. */
 static void fallback_name(const char *path, char *out, size_t cap) {
-    const char *base = (!path || strcmp(path, "-") == 0) ? "program" : tiu_basename(path);
+    const char *base = (!path || strcmp(path, "-") == 0) ? "program" : ti_basename(path);
     size_t len = 0;
 
     for (const char *p = base; *p && *p != '.' && len + 1 < cap; p++) {
@@ -178,12 +178,12 @@ static int split_lines(const uint8_t *src, size_t len, basic_line **out, size_t 
 
     for (i = 0; i < len; i++) {
         if (src[i] == '\0') {
-            tiu_error_set(TIU_E_FORMAT, "ti-basic source contains a NUL byte");
-            return TIU_E_FORMAT;
+            ti_error_set(TI_E_FORMAT, "ti-basic source contains a NUL byte");
+            return TI_E_FORMAT;
         }
     }
-    lines = tiu_zalloc(cap * sizeof *lines);
-    if (lines == NULL) return TIU_E_IO;
+    lines = ti_zalloc(cap * sizeof *lines);
+    if (lines == NULL) return TI_E_IO;
 
     i = 0;
     for (;;) {
@@ -192,10 +192,10 @@ static int split_lines(const uint8_t *src, size_t len, basic_line **out, size_t 
         if (n == cap) {
             basic_line *grown;
             cap *= 2;
-            grown = tiu_realloc(lines, cap * sizeof *lines);
+            grown = ti_realloc(lines, cap * sizeof *lines);
             if (grown == NULL) {
-                tiu_free(lines);
-                return TIU_E_IO;
+                ti_free(lines);
+                return TI_E_IO;
             }
             lines = grown;
         }
@@ -208,20 +208,20 @@ static int split_lines(const uint8_t *src, size_t len, basic_line **out, size_t 
     }
     *out = lines;
     *count = n;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Append Prgm/Func + CR-colon-separated body lines + EndPrgm/EndFunc using
    literal "&#13;" escapes so XML parsers preserve TI's CR line breaks. */
-static int append_ti_serialized(tiu_buf *b, bool is_func, const basic_line *body, size_t nbody) {
+static int append_ti_serialized(ti_buf *b, bool is_func, const basic_line *body, size_t nbody) {
     const char *kw_open = is_func ? "Func" : "Prgm";
     const char *kw_close = is_func ? "EndFunc" : "EndPrgm";
-    int rc = tiu_buf_append(b, kw_open, strlen(kw_open));
+    int rc = ti_buf_append(b, kw_open, strlen(kw_open));
 
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
     if (nbody == 0) {
-        rc = tiu_buf_append(b, "&#13;:", 6);
-        if (rc != TIU_OK) return rc;
+        rc = ti_buf_append(b, "&#13;:", 6);
+        if (rc != TI_OK) return rc;
     } else {
         for (size_t i = 0; i < nbody; i++) {
             const char *p = body[i].p;
@@ -230,17 +230,17 @@ static int append_ti_serialized(tiu_buf *b, bool is_func, const basic_line *body
                 p++;
                 len--;
             }
-            rc = tiu_buf_append(b, "&#13;:", 6);
-            if (rc == TIU_OK) rc = append_xml_escaped(b, p, len);
-            if (rc != TIU_OK) return rc;
+            rc = ti_buf_append(b, "&#13;:", 6);
+            if (rc == TI_OK) rc = append_xml_escaped(b, p, len);
+            if (rc != TI_OK) return rc;
         }
     }
-    return tiu_buf_appendf(b, "&#13;:%s", kw_close);
+    return ti_buf_appendf(b, "&#13;:%s", kw_close);
 }
 
 static int build_editor_tree(const char *name, const char *params, enum basic_vis vis,
                              bool is_func, const basic_line *body, size_t nbody,
-                             tiu_buf *tree) {
+                             ti_buf *tree) {
     static const char fmt_mgr[] =
         "<r2dtotree version=\"1\"><formatManager tableSize=\"2\" capacity=\"10\">"
         "<formatEntry entryIndex=\"0\" entryID=\"0\" entryRefCnt=\"1\" tc=\"0\" "
@@ -260,24 +260,24 @@ static int build_editor_tree(const char *name, const char *params, enum basic_vi
     const char *block = is_func ? "0func" : "0prgm";
     int rc;
 
-    rc = tiu_buf_append(tree, fmt_mgr, sizeof fmt_mgr - 1);
-    if (rc == TIU_OK) {
-        rc = tiu_buf_appendf(tree,
+    rc = ti_buf_append(tree, fmt_mgr, sizeof fmt_mgr - 1);
+    if (rc == TI_OK) {
+        rc = ti_buf_appendf(tree,
                              "<leaf name=\"0text\" readonly=\"1\" np=\"2\" id0=\"6\" "
                              "pp0=\"7\" id1=\"0\" pp1=\"%zu\">Define %s",
                              vis_len + name_chars, vis_str);
     }
-    if (rc == TIU_OK) rc = append_xml_escaped(tree, name, strlen(name));
-    if (rc == TIU_OK) {
-        rc = tiu_buf_appendf(tree,
+    if (rc == TI_OK) rc = append_xml_escaped(tree, name, strlen(name));
+    if (rc == TI_OK) {
+        rc = ti_buf_appendf(tree,
                              "</leaf><leaf name=\"0paren\" id0=\"7\" readonly=\"1\" "
                              "data=\"0\">(</leaf><leaf name=\"0text\" np=\"1\" "
                              "id0=\"7\" pp0=\"%zu\">",
                              param_chars);
     }
-    if (rc == TIU_OK) rc = append_xml_escaped(tree, params, strlen(params));
-    if (rc == TIU_OK) {
-        rc = tiu_buf_appendf(tree,
+    if (rc == TI_OK) rc = append_xml_escaped(tree, params, strlen(params));
+    if (rc == TI_OK) {
+        rc = ti_buf_appendf(tree,
                              "</leaf><leaf name=\"0paren\" id0=\"7\" readonly=\"1\" "
                              "data=\"2147483648\">)</leaf><leaf name=\"0text\" "
                              "readonly=\"1\" np=\"1\" id0=\"6\" pp0=\"1\">=</leaf>"
@@ -286,14 +286,14 @@ static int build_editor_tree(const char *name, const char *params, enum basic_vi
                              "pp0=\"0\"/><node name=\"%s\" readonly=\"1\">",
                              block);
     }
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
     if (nbody == 0) {
         rc = append_lit(tree,
                         "<node name=\"0el\" id0=\"6\"><leaf name=\"0text\" "
                         "np=\"1\" id0=\"6\" pp0=\"0\"><cursor index=\"1\"/></leaf>"
                         "</node>");
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
     } else {
         for (size_t i = 0; i < nbody; i++) {
             const char *p = body[i].p;
@@ -302,16 +302,16 @@ static int build_editor_tree(const char *name, const char *params, enum basic_vi
                 p++;
                 len--;
             }
-            rc = tiu_buf_appendf(tree,
+            rc = ti_buf_appendf(tree,
                                  "<node name=\"0el\" id0=\"6\"><leaf name=\"0text\" "
                                  "np=\"1\" id0=\"6\" pp0=\"%zu\">",
                                  utf8_chars(p, len));
-            if (rc == TIU_OK && i == 0) {
+            if (rc == TI_OK && i == 0) {
                 rc = append_lit(tree, "<cursor index=\"1\"/>");
             }
-            if (rc == TIU_OK) rc = append_xml_escaped(tree, p, len);
-            if (rc == TIU_OK) rc = append_lit(tree, "</leaf></node>");
-            if (rc != TIU_OK) return rc;
+            if (rc == TI_OK) rc = append_xml_escaped(tree, p, len);
+            if (rc == TI_OK) rc = append_lit(tree, "</leaf></node>");
+            if (rc != TI_OK) return rc;
         }
     }
 
@@ -321,8 +321,8 @@ static int build_editor_tree(const char *name, const char *params, enum basic_vi
                       "np=\"1\" id0=\"7\" pp0=\"0\"/></node></r2dtotree>");
 }
 
-int tiu_tns_build_basic_prob(const char *source_path, const uint8_t *src, size_t len,
-                             tiu_buf *prob_out) {
+int ti_tns_build_basic_prob(const char *source_path, const uint8_t *src, size_t len,
+                             ti_buf *prob_out) {
     basic_line *lines = NULL;
     size_t nlines = 0, start = 0, end = 0;
     enum basic_vis vis = VIS_NONE;
@@ -330,15 +330,15 @@ int tiu_tns_build_basic_prob(const char *source_path, const uint8_t *src, size_t
     bool is_func = false;
     const char *kw;
     size_t kw_len;
-    tiu_buf tree;
+    ti_buf tree;
     int rc;
 
     name[0] = '\0';
     params[0] = '\0';
-    tiu_buf_init(&tree);
+    ti_buf_init(&tree);
 
     rc = split_lines(src, len, &lines, &nlines);
-    if (rc != TIU_OK) goto done;
+    if (rc != TI_OK) goto done;
 
     if (nlines > 0 && parse_define_line(lines[0].p, lines[0].len, &vis,
                                         name, sizeof name, params, sizeof params)) {
@@ -376,20 +376,20 @@ int tiu_tns_build_basic_prob(const char *source_path, const uint8_t *src, size_t
         const char *type_str = is_func ? "Func" : "Prgm";
 
         rc = build_editor_tree(name, params, vis, is_func, body, nbody, &tree);
-        if (rc != TIU_OK) goto done;
+        if (rc != TI_OK) goto done;
 
-        rc = tiu_buf_appendf(prob_out,
+        rc = ti_buf_appendf(prob_out,
                              "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>"
                              "<prob xmlns=\"urn:TI.Problem\" ver=\"1.0\" pbname=\"Basic\">"
                              "<sym><e t=\"%s\" f=\"%s\" c=\"0\"><n>",
                              sym_t, sym_f);
-        if (rc == TIU_OK) rc = append_xml_escaped(prob_out, name, strlen(name));
-        if (rc == TIU_OK) rc = append_lit(prob_out, "</n><p>");
-        if (rc == TIU_OK) rc = append_xml_escaped(prob_out, params, strlen(params));
-        if (rc == TIU_OK) rc = append_lit(prob_out, "</p><v>");
-        if (rc == TIU_OK) rc = append_ti_serialized(prob_out, is_func, body, nbody);
-        if (rc == TIU_OK) {
-            rc = tiu_buf_appendf(prob_out,
+        if (rc == TI_OK) rc = append_xml_escaped(prob_out, name, strlen(name));
+        if (rc == TI_OK) rc = append_lit(prob_out, "</n><p>");
+        if (rc == TI_OK) rc = append_xml_escaped(prob_out, params, strlen(params));
+        if (rc == TI_OK) rc = append_lit(prob_out, "</p><v>");
+        if (rc == TI_OK) rc = append_ti_serialized(prob_out, is_func, body, nbody);
+        if (rc == TI_OK) {
+            rc = ti_buf_appendf(prob_out,
                                  "</v></e></sym><card clay=\"0\" h1=\"10000\" h2=\"10000\" "
                                  "w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard>"
                                  "<flag>0</flag><wdgt xmlns:pe=\"urn:TI.ProgramEditor\" "
@@ -398,21 +398,21 @@ int tiu_tns_build_basic_prob(const char *source_path, const uint8_t *src, size_t
                                  "<pe:name>",
                                  vis_str);
         }
-        if (rc == TIU_OK) rc = append_xml_escaped(prob_out, name, strlen(name));
-        if (rc == TIU_OK) {
-            rc = tiu_buf_appendf(prob_out,
+        if (rc == TI_OK) rc = append_xml_escaped(prob_out, name, strlen(name));
+        if (rc == TI_OK) {
+            rc = ti_buf_appendf(prob_out,
                                  "</pe:name><pe:type>%s</pe:type><pe:laststoredexpr>"
                                  "Define %s",
                                  type_str, vis_str);
         }
-        if (rc == TIU_OK) rc = append_xml_escaped(prob_out, name, strlen(name));
-        if (rc == TIU_OK) rc = append_lit(prob_out, "(");
-        if (rc == TIU_OK) rc = append_xml_escaped(prob_out, params, strlen(params));
-        if (rc == TIU_OK) rc = append_lit(prob_out, ")=\n");
-        if (rc == TIU_OK) rc = append_ti_serialized(prob_out, is_func, body, nbody);
-        if (rc == TIU_OK) rc = append_lit(prob_out, "</pe:laststoredexpr><pe:editor>");
-        if (rc == TIU_OK) rc = append_xml_escaped(prob_out, (const char *)tree.data, tree.len);
-        if (rc == TIU_OK) {
+        if (rc == TI_OK) rc = append_xml_escaped(prob_out, name, strlen(name));
+        if (rc == TI_OK) rc = append_lit(prob_out, "(");
+        if (rc == TI_OK) rc = append_xml_escaped(prob_out, params, strlen(params));
+        if (rc == TI_OK) rc = append_lit(prob_out, ")=\n");
+        if (rc == TI_OK) rc = append_ti_serialized(prob_out, is_func, body, nbody);
+        if (rc == TI_OK) rc = append_lit(prob_out, "</pe:laststoredexpr><pe:editor>");
+        if (rc == TI_OK) rc = append_xml_escaped(prob_out, (const char *)tree.data, tree.len);
+        if (rc == TI_OK) {
             rc = append_lit(prob_out,
                             "</pe:editor></pe:data><pe:mFlags>1024</pe:mFlags>"
                             "<pe:value>6</pe:value></wdgt></card></prob>");
@@ -420,7 +420,7 @@ int tiu_tns_build_basic_prob(const char *source_path, const uint8_t *src, size_t
     }
 
 done:
-    tiu_free(lines);
-    tiu_buf_free(&tree);
+    ti_free(lines);
+    ti_buf_free(&tree);
     return rc;
 }

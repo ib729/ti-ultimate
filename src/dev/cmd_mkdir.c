@@ -14,23 +14,23 @@ static int bad(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputs("\nusage: ti dev mkdir PATH\n", stderr);
-    return TIU_E_USAGE;
+    return TI_E_USAGE;
 }
 
-static int dev_open(tiu_session **out) {
-    char detail[TIU_ERRMSG];
-    int rc = tiu_session_open(out);
-    if (rc == TIU_OK) return TIU_OK;
-    snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "no device");
-    tiu_error_set(TIU_E_DEVICE, "no calculator on the usb transport: %s", detail);
-    return TIU_E_DEVICE;
+static int dev_open(ti_session **out) {
+    char detail[TI_ERRMSG];
+    int rc = ti_session_open(out);
+    if (rc == TI_OK) return TI_OK;
+    snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "no device");
+    ti_error_set(TI_E_DEVICE, "no calculator on the usb transport: %s", detail);
+    return TI_E_DEVICE;
 }
 
-int tiu_cmd_dev_mkdir(int argc, char **argv) {
+int ti_cmd_dev_mkdir(int argc, char **argv) {
     const char *path = NULL;
-    tiu_session *s = NULL;
-    tiu_dev_entry entry;
-    tiu_json j;
+    ti_session *s = NULL;
+    ti_dev_entry entry;
+    ti_json j;
     int rc, i, only_pos = 0, npos = 0;
 
     for (i = 0; i < argc; i++) {
@@ -44,40 +44,40 @@ int tiu_cmd_dev_mkdir(int argc, char **argv) {
     if (!path[0]) return bad("empty device path");
 
     rc = dev_open(&s);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
     memset(&entry, 0, sizeof entry);
-    if (tiu_fs_attr(s, path, &entry) == TIU_OK) {
-        tiu_session_close(s);
-        tiu_error_set(TIU_E_DEVICE, "%s already exists on the device", path);
-        return TIU_E_DEVICE;
+    if (ti_fs_attr(s, path, &entry) == TI_OK) {
+        ti_session_close(s);
+        ti_error_set(TI_E_DEVICE, "%s already exists on the device", path);
+        return TI_E_DEVICE;
     }
 
-    if (tiu_g.dry_run) {
+    if (ti_g.dry_run) {
         fprintf(stderr, "ti: would create %s\n", path);
     } else {
-        rc = tiu_fs_mkdir(s, path);
-        if (rc != TIU_OK) {
-            char detail[TIU_ERRMSG];
-            snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "rejected");
-            tiu_session_close(s);
-            tiu_error_set(TIU_E_DEVICE, "cannot create %s: %s", path, detail);
-            return TIU_E_DEVICE;
+        rc = ti_fs_mkdir(s, path);
+        if (rc != TI_OK) {
+            char detail[TI_ERRMSG];
+            snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "rejected");
+            ti_session_close(s);
+            ti_error_set(TI_E_DEVICE, "cannot create %s: %s", path, detail);
+            return TI_E_DEVICE;
         }
-        tiu_progress("created %s", path);
+        ti_progress("created %s", path);
     }
-    tiu_session_close(s);
+    ti_session_close(s);
 
-    if (tiu_g.json) {
-        tiu_json_init(&j);
-        tiu_json_obj_open(&j);
-        tiu_json_key(&j, "path");
-        tiu_json_str(&j, path);
-        tiu_json_key(&j, "dry_run");
-        tiu_json_bool(&j, tiu_g.dry_run);
-        tiu_json_obj_close(&j);
-        printf("%s\n", tiu_json_text(&j));
-        tiu_json_free(&j);
+    if (ti_g.json) {
+        ti_json_init(&j);
+        ti_json_obj_open(&j);
+        ti_json_key(&j, "path");
+        ti_json_str(&j, path);
+        ti_json_key(&j, "dry_run");
+        ti_json_bool(&j, ti_g.dry_run);
+        ti_json_obj_close(&j);
+        printf("%s\n", ti_json_text(&j));
+        ti_json_free(&j);
     }
-    return TIU_OK;
+    return TI_OK;
 }

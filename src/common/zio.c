@@ -15,7 +15,7 @@ static void crc_init(void) {
     crc_ready = 1;
 }
 
-uint32_t tiu_crc32(const void *p, size_t n) {
+uint32_t ti_crc32(const void *p, size_t n) {
     const uint8_t *b = p;
     uint32_t c = 0xFFFFFFFFu;
     size_t i;
@@ -24,24 +24,24 @@ uint32_t tiu_crc32(const void *p, size_t n) {
     return c ^ 0xFFFFFFFFu;
 }
 
-int tiu_inflate(const void *src, size_t n, size_t out_limit, tiu_buf *out) {
+int ti_inflate(const void *src, size_t n, size_t out_limit, ti_buf *out) {
     z_stream z;
     int rc;
     size_t have;
     uint8_t chunk[65536];
     if (n == 0) {
-        tiu_error_set(TIU_E_FORMAT, "empty deflate stream");
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "empty deflate stream");
+        return TI_E_FORMAT;
     }
     if (n > (size_t)(uInt)-1) {
-        tiu_error_set(TIU_E_FORMAT, "deflate stream of %zu bytes is too large", n);
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "deflate stream of %zu bytes is too large", n);
+        return TI_E_FORMAT;
     }
     /* A caller may hand in a buffer that already holds bytes: without this the
        in-loop subtraction out_limit - out->len would wrap. */
     if (out_limit && out->len > out_limit) {
-        tiu_error_set(TIU_E_FORMAT, "inflated data exceeds declared size");
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "inflated data exceeds declared size");
+        return TI_E_FORMAT;
     }
     z.next_in = (Bytef *)src;
     z.avail_in = (uInt)n;
@@ -49,8 +49,8 @@ int tiu_inflate(const void *src, size_t n, size_t out_limit, tiu_buf *out) {
     z.zfree = Z_NULL;
     z.opaque = Z_NULL;
     if (inflateInit2(&z, -15) != Z_OK) {
-        tiu_error_set(TIU_E_FORMAT, "inflate init failed");
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "inflate init failed");
+        return TI_E_FORMAT;
     }
     do {
         z.next_out = chunk;
@@ -58,43 +58,43 @@ int tiu_inflate(const void *src, size_t n, size_t out_limit, tiu_buf *out) {
         rc = inflate(&z, Z_NO_FLUSH);
         if (rc == Z_BUF_ERROR || (rc == Z_OK && z.avail_in == 0 && z.avail_out == sizeof chunk)) {
             inflateEnd(&z);
-            tiu_error_set(TIU_E_FORMAT, "truncated deflate stream");
-            return TIU_E_FORMAT;
+            ti_error_set(TI_E_FORMAT, "truncated deflate stream");
+            return TI_E_FORMAT;
         }
         if (rc != Z_OK && rc != Z_STREAM_END) {
             inflateEnd(&z);
-            tiu_error_set(TIU_E_FORMAT, "corrupt deflate stream (zlib %d)", rc);
-            return TIU_E_FORMAT;
+            ti_error_set(TI_E_FORMAT, "corrupt deflate stream (zlib %d)", rc);
+            return TI_E_FORMAT;
         }
         /* Refuse before storing: a declared size must never be overshot even
            by one chunk, and the bytes must not reach the caller's buffer. */
         have = sizeof chunk - z.avail_out;
         if (out_limit && have > out_limit - out->len) {
             inflateEnd(&z);
-            tiu_error_set(TIU_E_FORMAT, "inflated data exceeds declared size");
-            return TIU_E_FORMAT;
+            ti_error_set(TI_E_FORMAT, "inflated data exceeds declared size");
+            return TI_E_FORMAT;
         }
-        if (tiu_buf_append(out, chunk, have) != TIU_OK) {
+        if (ti_buf_append(out, chunk, have) != TI_OK) {
             inflateEnd(&z);
-            return TIU_E_IO;
+            return TI_E_IO;
         }
     } while (rc != Z_STREAM_END);
     if (z.avail_in > 0) {
         inflateEnd(&z);
-        tiu_error_set(TIU_E_FORMAT, "deflate stream ended with %u trailing bytes", (unsigned)z.avail_in);
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "deflate stream ended with %u trailing bytes", (unsigned)z.avail_in);
+        return TI_E_FORMAT;
     }
     inflateEnd(&z);
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_deflate(const void *src, size_t n, int level, tiu_buf *out) {
+int ti_deflate(const void *src, size_t n, int level, ti_buf *out) {
     z_stream z;
     int rc;
     uint8_t chunk[65536];
     if (n > (size_t)(uInt)-1) {
-        tiu_error_set(TIU_E_IO, "input of %zu bytes is too large to deflate", n);
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "input of %zu bytes is too large to deflate", n);
+        return TI_E_IO;
     }
     z.next_in = (Bytef *)src;
     z.avail_in = (uInt)n;
@@ -102,8 +102,8 @@ int tiu_deflate(const void *src, size_t n, int level, tiu_buf *out) {
     z.zfree = Z_NULL;
     z.opaque = Z_NULL;
     if (deflateInit2(&z, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
-        tiu_error_set(TIU_E_IO, "deflate init failed");
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "deflate init failed");
+        return TI_E_IO;
     }
     do {
         z.next_out = chunk;
@@ -111,14 +111,14 @@ int tiu_deflate(const void *src, size_t n, int level, tiu_buf *out) {
         rc = deflate(&z, Z_FINISH);
         if (rc != Z_OK && rc != Z_STREAM_END) {
             deflateEnd(&z);
-            tiu_error_set(TIU_E_IO, "deflate failed (zlib %d)", rc);
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "deflate failed (zlib %d)", rc);
+            return TI_E_IO;
         }
-        if (tiu_buf_append(out, chunk, sizeof chunk - z.avail_out) != TIU_OK) {
+        if (ti_buf_append(out, chunk, sizeof chunk - z.avail_out) != TI_OK) {
             deflateEnd(&z);
-            return TIU_E_IO;
+            return TI_E_IO;
         }
     } while (rc != Z_STREAM_END);
     deflateEnd(&z);
-    return TIU_OK;
+    return TI_OK;
 }

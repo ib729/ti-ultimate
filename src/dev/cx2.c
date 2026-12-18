@@ -28,7 +28,7 @@
  *     on its original sequence number, a bounded number of times, and a device
  *     that answers a duplicate answers it with the same ack.
  *
- * All state lives in struct tiu_cx2: no globals, no shared counter.
+ * All state lives in struct ti_cx2: no globals, no shared counter.
  */
 #include <stdbool.h>
 #include <string.h>
@@ -54,13 +54,13 @@
  * error, not become a loop. */
 #define CX2_RETRIES 2u
 
-/* Tunnelled bytes held for tiu_cx2_read.  A wired link asks for the next frame
+/* Tunnelled bytes held for ti_cx2_read.  A wired link asks for the next frame
  * right after the ack, so a handful of full frames is plenty; overflowing it is
  * reported, never silently dropped. */
 #define CX2_QUEUE_CAP 8192u
 
 /* Returned by the receive path when the transport had nothing to give.  It has
- * to be a value no transport can return, because TIU_E_DEVICE is a real failure
+ * to be a value no transport can return, because TI_E_DEVICE is a real failure
  * (an unplugged calculator) and must not be mistaken for a quiet wire. */
 #define CX2_IDLE (-1)
 
@@ -69,9 +69,9 @@
 #define CX2_STREAM_MAX 1460u
 
 /* Largest message on the wire: a full header plus a full payload. */
-#define CX2_MSG_MAX ((size_t)TIU_NN_HDR + (size_t)TIU_NN_MAX_PAYLOAD)
+#define CX2_MSG_MAX ((size_t)TI_NN_HDR + (size_t)TI_NN_MAX_PAYLOAD)
 
-/* Wire tracing for hardware bring-up: TIU_TRACE=1 in the environment prints
+/* Wire tracing for hardware bring-up: TI_TRACE=1 in the environment prints
  * every message in both directions to stderr.  A protocol that can only be
  * checked against a real calculator is worth being able to watch.  The setting
  * is read once and never changes, which is the only state in this file that is
@@ -80,13 +80,13 @@ static int tracing(void) {
     static int on = -1;
 
     if (on < 0) {
-        const char *v = getenv("TIU_TRACE");
+        const char *v = getenv("TI_TRACE");
         on = (v != NULL && strcmp(v, "0") != 0);
     }
     return on;
 }
 
-static void trace_msg(const char *dir, const tiu_nn_hdr *h, const uint8_t *pl, size_t n) {
+static void trace_msg(const char *dir, const ti_nn_hdr *h, const uint8_t *pl, size_t n) {
     size_t i;
 
     if (!tracing()) return;
@@ -115,7 +115,7 @@ static void trace_msg(const char *dir, const tiu_nn_hdr *h, const uint8_t *pl, s
 enum cx2_evt_kind {
     CX2_EV_NONE = 0, /* handled here, nothing for the caller to look at */
     CX2_EV_ACK,      /* the calculator acked something we sent */
-    CX2_EV_STREAM    /* tunnelled bytes were queued for tiu_cx2_read */
+    CX2_EV_STREAM    /* tunnelled bytes were queued for ti_cx2_read */
 };
 
 typedef struct {
@@ -132,12 +132,12 @@ typedef struct {
     size_t len;
 } cx2_queue;
 
-struct tiu_cx2 {
-    const tiu_transport_ops *ops;
+struct ti_cx2 {
+    const ti_transport_ops *ops;
     void *ctx;
     uint16_t seq;  /* sequence number of the next message we send */
     bool live;     /* the calculator has asked for the time */
-    cx2_queue q;   /* payloads waiting for tiu_cx2_read */
+    cx2_queue q;   /* payloads waiting for ti_cx2_read */
     /* Always a whole message wide: asking for less than the device has queued
      * makes the USB stack report an overflow instead of handing the bytes over,
      * which is how a screenshot transfer died at the first big chunk. */
@@ -150,15 +150,15 @@ struct tiu_cx2 {
 
 /* Appends n bytes.  A full queue is an error: the caller must see that bytes
  * were not taken rather than lose them without a word. */
-static int queue_put(tiu_cx2 *c, const uint8_t *p, size_t n) {
+static int queue_put(ti_cx2 *c, const uint8_t *p, size_t n) {
     size_t tail, first;
 
     if (n > CX2_QUEUE_CAP - c->q.len) {
-        tiu_error_set(TIU_E_IO,
+        ti_error_set(TI_E_IO,
                       "cx2: %zu tunnelled bytes do not fit the %u-byte queue "
                       "(holding %zu); read before writing",
                       n, (unsigned)CX2_QUEUE_CAP, c->q.len);
-        return TIU_E_IO;
+        return TI_E_IO;
     }
     tail = (c->q.head + c->q.len) % CX2_QUEUE_CAP;
     first = CX2_QUEUE_CAP - tail;
@@ -166,11 +166,11 @@ static int queue_put(tiu_cx2 *c, const uint8_t *p, size_t n) {
     memcpy(c->q.b + tail, p, first);
     if (n > first) memcpy(c->q.b, p + first, n - first);
     c->q.len += n;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Removes min(cap, queued) bytes into out and returns how many. */
-static size_t queue_take(tiu_cx2 *c, uint8_t *out, size_t cap) {
+static size_t queue_take(ti_cx2 *c, uint8_t *out, size_t cap) {
     size_t n, first;
 
     if (!out || cap == 0) return 0;
@@ -188,44 +188,44 @@ static size_t queue_take(tiu_cx2 *c, uint8_t *out, size_t cap) {
 
 /* The shape of every reply the host originates: from the host to the
  * calculator, no ack wanted, no flags, next sequence number.  length and csum
- * are filled in by tiu_nn_encode. */
-static void reply_hdr(tiu_cx2 *c, uint8_t service, tiu_nn_hdr *h) {
+ * are filled in by ti_nn_encode. */
+static void reply_hdr(ti_cx2 *c, uint8_t service, ti_nn_hdr *h) {
     memset(h, 0, sizeof *h);
     h->service = service;
-    h->src = TIU_NN_ADDR_HOST;
-    h->dest = TIU_NN_ADDR_CALC;
+    h->src = TI_NN_ADDR_HOST;
+    h->dest = TI_NN_ADDR_CALC;
     h->seqno = c->seq;
 }
 
 /* Writes the whole buffer; a transport that accepts a short write is driven
  * until the message is out. */
-static int write_all(tiu_cx2 *c, const uint8_t *buf, size_t n) {
+static int write_all(ti_cx2 *c, const uint8_t *buf, size_t n) {
     size_t off = 0;
 
     while (off < n) {
         size_t done = 0;
         int rc = c->ops->write(c->ctx, buf + off, n - off, &done);
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
         if (done == 0 || done > n - off) {
-            tiu_error_set(TIU_E_IO, "cx2: transport accepted none of %zu bytes", n - off);
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "cx2: transport accepted none of %zu bytes", n - off);
+            return TI_E_IO;
         }
         off += done;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Encodes and writes one message and advances the sequence counter.  Only a
  * message that opens an exchange gets a new number; see send_ack. */
-static int send_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size_t n) {
-    size_t total = tiu_nn_encode(h, payload, n, c->tx, sizeof c->tx);
+static int send_msg(ti_cx2 *c, const ti_nn_hdr *h, const void *payload, size_t n) {
+    size_t total = ti_nn_encode(h, payload, n, c->tx, sizeof c->tx);
     int rc;
 
     if (total == 0) {
-        /* tiu_nn_encode already said why; this only adds the context. */
-        tiu_error_set(TIU_E_FORMAT, "cx2: a %zu-byte service 0x%02X message does not encode",
+        /* ti_nn_encode already said why; this only adds the context. */
+        ti_error_set(TI_E_FORMAT, "cx2: a %zu-byte service 0x%02X message does not encode",
                       n, (unsigned)h->service);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
     trace_msg("TX", h, payload, n);
     /* Burnt before the write, not after: a half-written message must not leave
@@ -237,13 +237,13 @@ static int send_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size_t
 
 /* An ack carries no number of its own: it echoes the sequence number of the
  * message it answers, so the counter is left alone. */
-static int send_ack(tiu_cx2 *c, const tiu_nn_hdr *h) {
-    size_t total = tiu_nn_encode(h, NULL, 0, c->tx, sizeof c->tx);
+static int send_ack(ti_cx2 *c, const ti_nn_hdr *h) {
+    size_t total = ti_nn_encode(h, NULL, 0, c->tx, sizeof c->tx);
 
     if (total == 0) {
-        tiu_error_set(TIU_E_FORMAT, "cx2: a service 0x%02X ack does not encode",
+        ti_error_set(TI_E_FORMAT, "cx2: a service 0x%02X ack does not encode",
                       (unsigned)h->service);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
     trace_msg("TX", h, NULL, 0);
     return write_all(c, c->tx, total);
@@ -252,13 +252,13 @@ static int send_ack(tiu_cx2 *c, const tiu_nn_hdr *h) {
 /* Encodes and writes a message that already has its number: a retransmitted
  * Stream frame has to carry the sequence of the write it repeats, so the
  * counter is not touched.  h and payload must not live in c->tx. */
-static int resend_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size_t n) {
-    size_t total = tiu_nn_encode(h, payload, n, c->tx, sizeof c->tx);
+static int resend_msg(ti_cx2 *c, const ti_nn_hdr *h, const void *payload, size_t n) {
+    size_t total = ti_nn_encode(h, payload, n, c->tx, sizeof c->tx);
 
     if (total == 0) {
-        tiu_error_set(TIU_E_FORMAT, "cx2: a %zu-byte service 0x%02X message does not encode",
+        ti_error_set(TI_E_FORMAT, "cx2: a %zu-byte service 0x%02X message does not encode",
                       n, (unsigned)h->service);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
     trace_msg("TX", h, payload, n);
     return write_all(c, c->tx, total);
@@ -268,7 +268,7 @@ static int resend_msg(tiu_cx2 *c, const tiu_nn_hdr *h, const void *payload, size
 
 /* Queues and dispatches one message.  Ordering matters: a question that wants
  * an ack is acked before it is answered, and an ack is never itself acked. */
-static int dispatch(tiu_cx2 *c, const tiu_nn_hdr *h, const uint8_t *pl, size_t n,
+static int dispatch(ti_cx2 *c, const ti_nn_hdr *h, const uint8_t *pl, size_t n,
                     cx2_evt *ev) {
     int rc;
 
@@ -277,83 +277,83 @@ static int dispatch(tiu_cx2 *c, const tiu_nn_hdr *h, const uint8_t *pl, size_t n
     ev->service = 0;
     ev->seqno = 0;
 
-    if (h->dest != TIU_NN_ADDR_HOST && h->dest != TIU_NN_ADDR_ALL) return TIU_OK;
+    if (h->dest != TI_NN_ADDR_HOST && h->dest != TI_NN_ADDR_ALL) return TI_OK;
 
     ev->service = h->service;
     ev->seqno = h->seqno;
 
-    if (h->service & TIU_NN_ACK) {
+    if (h->service & TI_NN_ACK) {
         ev->kind = CX2_EV_ACK;
-        return TIU_OK;
+        return TI_OK;
     }
 
     if (h->req_ack & 0x01u) {
-        tiu_nn_hdr out;
+        ti_nn_hdr out;
         memset(&out, 0, sizeof out);
         out.misc = h->misc;
-        out.service = (uint8_t)(h->service | TIU_NN_ACK);
+        out.service = (uint8_t)(h->service | TI_NN_ACK);
         out.src = h->dest;
         out.dest = h->src;
         out.unknown = h->unknown;
         out.req_ack = (uint8_t)(h->req_ack & ~0x01u);
         out.seqno = h->seqno;
         rc = send_ack(c, &out);
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
     }
 
     switch (h->service) {
-    case TIU_NN_SVC_ADDR: {
+    case TI_NN_SVC_ADDR: {
         static const uint8_t answer[1] = { CX2_ANSWER_ADDR };
-        tiu_nn_hdr out;
+        ti_nn_hdr out;
         unsigned round;
 
         if (n < 1 || pl[0] != CX2_PAYLOAD_ADDR) break;
         /* Twice on purpose: after a reconnect the calculator drops the first
          * answer, so a single one leaves it unable to bring the link up. */
         for (round = 0; round < 2u; round++) {
-            reply_hdr(c, TIU_NN_SVC_ADDR, &out);
+            reply_hdr(c, TI_NN_SVC_ADDR, &out);
             rc = send_msg(c, &out, answer, sizeof answer);
-            if (rc != TIU_OK) return rc;
+            if (rc != TI_OK) return rc;
         }
         break;
     }
-    case TIU_NN_SVC_TIME: {
+    case TI_NN_SVC_TIME: {
         uint8_t answer[CX2_TIME_PAYLOAD];
-        tiu_nn_hdr out;
+        ti_nn_hdr out;
         time_t now;
 
         if (n < 1 || pl[0] != CX2_PAYLOAD_TIME) break;
         now = time(NULL);
         answer[0] = CX2_ANSWER_TIME;
-        tiu_wr32be(answer + 1, now == (time_t)-1 ? 0u : (uint32_t)now);
+        ti_wr32be(answer + 1, now == (time_t)-1 ? 0u : (uint32_t)now);
         memset(answer + 5, 0, sizeof answer - 5);
-        reply_hdr(c, TIU_NN_SVC_TIME, &out);
+        reply_hdr(c, TI_NN_SVC_TIME, &out);
         rc = send_msg(c, &out, answer, sizeof answer);
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
         /* The time question is the calculator's last bring-up step. */
         c->live = true;
         break;
     }
-    case TIU_NN_SVC_UNKNOWN: {
+    case TI_NN_SVC_UNKNOWN: {
         static const uint8_t answer[2] = { 0x81u, 0x03u };
-        tiu_nn_hdr out;
+        ti_nn_hdr out;
 
         if (h->length != CX2_UNKNOWN_LENGTH || n != 1 || pl[0] != 0x01u) break;
-        reply_hdr(c, TIU_NN_SVC_UNKNOWN, &out);
+        reply_hdr(c, TI_NN_SVC_UNKNOWN, &out);
         rc = send_msg(c, &out, answer, sizeof answer);
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
         break;
     }
-    case TIU_NN_SVC_STREAM:
+    case TI_NN_SVC_STREAM:
         rc = queue_put(c, pl, n);
-        if (rc != TIU_OK) return rc;
+        if (rc != TI_OK) return rc;
         ev->kind = CX2_EV_STREAM;
         break;
     default:
         /* Echo, Transmit, Loopback, Stats: the host has nothing to say. */
         break;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Reads until exactly one message has been decoded and dispatched.
@@ -365,7 +365,7 @@ static int dispatch(tiu_cx2 *c, const tiu_nn_hdr *h, const uint8_t *pl, size_t n
  * good.  Returns CX2_IDLE when the transport had nothing, and the queue is
  * only ever written to, so the caller cannot lose bytes.
  */
-static int pump(tiu_cx2 *c, cx2_evt *ev) {
+static int pump(ti_cx2 *c, cx2_evt *ev) {
     ev->kind = CX2_EV_NONE;
     ev->service = 0;
     ev->seqno = 0;
@@ -374,12 +374,12 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
         size_t got = 0;
         int rc;
 
-        if (c->rx_len >= (size_t)TIU_NN_HDR) {
-            tiu_nn_hdr h;
+        if (c->rx_len >= (size_t)TI_NN_HDR) {
+            ti_nn_hdr h;
             const uint8_t *pl = NULL;
             size_t plen = 0, used = 0;
 
-            if (tiu_nn_decode(c->rx, c->rx_len, &h, &pl, &plen, &used) == TIU_OK
+            if (ti_nn_decode(c->rx, c->rx_len, &h, &pl, &plen, &used) == TI_OK
                 && used > 0 && used <= c->rx_len) {
                 rc = dispatch(c, &h, pl, plen, ev);
                 /* The message is off the wire either way; leaving it in the
@@ -396,8 +396,8 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
              * on its way, so read more.  Without this a single bad byte stalls
              * the link for the rest of the session. */
             {
-                size_t want = tiu_rd16be(c->rx + 6);
-                if (want < (size_t)TIU_NN_HDR || want > sizeof c->rx) {
+                size_t want = ti_rd16be(c->rx + 6);
+                if (want < (size_t)TI_NN_HDR || want > sizeof c->rx) {
                     memmove(c->rx, c->rx + 1, c->rx_len - 1);
                     c->rx_len--;
                     continue;
@@ -411,11 +411,11 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
         }
 
         rc = c->ops->read(c->ctx, c->rx + c->rx_len, sizeof c->rx - c->rx_len, &got);
-        if (rc != TIU_OK) return rc;    /* the transport says what actually broke */
+        if (rc != TI_OK) return rc;    /* the transport says what actually broke */
         if (got == 0) return CX2_IDLE;      /* nothing arrived: a quiet wire */
         if (got > sizeof c->rx - c->rx_len) {
-            tiu_error_set(TIU_E_IO, "cx2: transport returned more bytes than asked");
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "cx2: transport returned more bytes than asked");
+            return TI_E_IO;
         }
         c->rx_len += got;
     }
@@ -423,22 +423,22 @@ static int pump(tiu_cx2 *c, cx2_evt *ev) {
 
 /* ---- public API --------------------------------------------------------- */
 
-int tiu_cx2_open(tiu_cx2 **out, const tiu_transport_ops *ops, void *ctx) {
-    tiu_cx2 *c;
+int ti_cx2_open(ti_cx2 **out, const ti_transport_ops *ops, void *ctx) {
+    ti_cx2 *c;
 
     if (!out) {
-        tiu_error_set(TIU_E_USAGE, "cx2: open needs a handle to fill in");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: open needs a handle to fill in");
+        return TI_E_USAGE;
     }
     *out = NULL;
     if (!ops || !ops->read || !ops->write) {
-        tiu_error_set(TIU_E_USAGE, "cx2: open needs a transport with read and write");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: open needs a transport with read and write");
+        return TI_E_USAGE;
     }
-    c = tiu_zalloc(sizeof *c);
+    c = ti_zalloc(sizeof *c);
     if (!c) {
-        tiu_error_set(TIU_E_IO, "cx2: no memory for the device state");
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "cx2: no memory for the device state");
+        return TI_E_IO;
     }
     c->ops = ops;
     c->ctx = ctx;
@@ -448,67 +448,67 @@ int tiu_cx2_open(tiu_cx2 **out, const tiu_transport_ops *ops, void *ctx) {
     c->q.len = 0;
     c->rx_len = 0;
     *out = c;
-    return TIU_OK;
+    return TI_OK;
 }
 
-void tiu_cx2_close(tiu_cx2 *c) {
-    tiu_free(c);
+void ti_cx2_close(ti_cx2 *c) {
+    ti_free(c);
 }
 
-int tiu_cx2_ready(tiu_cx2 *c) {
+int ti_cx2_ready(ti_cx2 *c) {
     unsigned attempt;
 
     if (!c) {
-        tiu_error_set(TIU_E_USAGE, "cx2: ready on no device");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: ready on no device");
+        return TI_E_USAGE;
     }
-    if (c->live) return TIU_OK;
+    if (c->live) return TI_OK;
 
     for (attempt = 0; attempt < CX2_ATTEMPTS; attempt++) {
         cx2_evt ev;
         int rc = pump(c, &ev);
-        if (rc == TIU_OK) {
-            if (c->live) return TIU_OK;
+        if (rc == TI_OK) {
+            if (c->live) return TI_OK;
             continue;
         }
         if (rc != CX2_IDLE) return rc;      /* the wire itself failed */
     }
-    tiu_error_set(TIU_E_DEVICE,
+    ti_error_set(TI_E_DEVICE,
                   "cx2: the calculator did not ask for the time within %u reads; "
                   "nothing to answer", CX2_ATTEMPTS);
-    return TIU_E_DEVICE;
+    return TI_E_DEVICE;
 }
 
-int tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n) {
-    tiu_nn_hdr out;
+int ti_cx2_write(ti_cx2 *c, const void *buf, size_t n) {
+    ti_nn_hdr out;
     const uint8_t *p = buf;
     uint16_t seq;
     unsigned attempt, retries = 0;
     int rc;
 
     if (!c) {
-        tiu_error_set(TIU_E_USAGE, "cx2: write on no device");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: write on no device");
+        return TI_E_USAGE;
     }
     if (n > CX2_STREAM_MAX) {
-        tiu_error_set(TIU_E_FORMAT,
+        ti_error_set(TI_E_FORMAT,
                       "cx2: %zu bytes do not fit one Stream message (%zu at most)",
                       n, CX2_STREAM_MAX);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
     if (n > 0 && !p) {
-        tiu_error_set(TIU_E_USAGE, "cx2: write of %zu bytes with no buffer", n);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: write of %zu bytes with no buffer", n);
+        return TI_E_USAGE;
     }
 
-    rc = tiu_cx2_ready(c);
-    if (rc != TIU_OK) return rc;
+    rc = ti_cx2_ready(c);
+    if (rc != TI_OK) return rc;
 
-    reply_hdr(c, TIU_NN_SVC_STREAM, &out);
+    reply_hdr(c, TI_NN_SVC_STREAM, &out);
     out.req_ack = 0x01u; /* the calculator must confirm it took the frame */
     seq = out.seqno;
     rc = send_msg(c, &out, p, n);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
     for (attempt = 0; attempt < CX2_ATTEMPTS; attempt++) {
         cx2_evt ev;
@@ -517,68 +517,68 @@ int tiu_cx2_write(tiu_cx2 *c, const void *buf, size_t n) {
             /* An empty wire where the ack belongs: the frame was dropped or its
              * ack was.  Sending the identical message on the identical number is
              * what the firmware expects of a retransmit, and anything it pushed
-             * in the meantime is already queued for tiu_cx2_read. */
+             * in the meantime is already queued for ti_cx2_read. */
             if (retries < CX2_RETRIES) {
                 retries++;
                 rc = resend_msg(c, &out, p, n);
-                if (rc != TIU_OK) return rc;
+                if (rc != TI_OK) return rc;
             }
             continue;
         }
-        if (rc != TIU_OK) return rc;        /* a broken transport, not a quiet one */
+        if (rc != TI_OK) return rc;        /* a broken transport, not a quiet one */
         if (ev.kind == CX2_EV_ACK
-            && ev.service == (uint8_t)(TIU_NN_SVC_STREAM | TIU_NN_ACK)
+            && ev.service == (uint8_t)(TI_NN_SVC_STREAM | TI_NN_ACK)
             && ev.seqno == seq) {
-            return TIU_OK;
+            return TI_OK;
         }
     }
-    tiu_error_set(TIU_E_DEVICE,
+    ti_error_set(TI_E_DEVICE,
                   "cx2: the calculator did not ack Stream message %u within %u reads",
                   (unsigned)seq, CX2_ATTEMPTS);
-    return TIU_E_DEVICE;
+    return TI_E_DEVICE;
 }
 
-size_t tiu_cx2_queued(const tiu_cx2 *c) {
+size_t ti_cx2_queued(const ti_cx2 *c) {
     return c ? c->q.len : 0;
 }
 
-int tiu_cx2_read(tiu_cx2 *c, void *buf, size_t cap, size_t *got) {
+int ti_cx2_read(ti_cx2 *c, void *buf, size_t cap, size_t *got) {
     unsigned attempt;
     int rc;
 
     if (got) *got = 0;
     if (!c) {
-        tiu_error_set(TIU_E_USAGE, "cx2: read on no device");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: read on no device");
+        return TI_E_USAGE;
     }
     if (cap > 0 && !buf) {
-        tiu_error_set(TIU_E_USAGE, "cx2: read of %zu bytes into no buffer", cap);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "cx2: read of %zu bytes into no buffer", cap);
+        return TI_E_USAGE;
     }
 
-    rc = tiu_cx2_ready(c);
-    if (rc != TIU_OK) return rc;
+    rc = ti_cx2_ready(c);
+    if (rc != TI_OK) return rc;
 
     /* Bytes that arrived while a write waited are handed over first. */
     if (c->q.len > 0) {
         if (got) *got = queue_take(c, buf, cap);
-        return TIU_OK;
+        return TI_OK;
     }
 
     for (attempt = 0; attempt < CX2_ATTEMPTS; attempt++) {
         cx2_evt ev;
         rc = pump(c, &ev);
-        if (rc != TIU_OK) {
+        if (rc != TI_OK) {
             if (rc != CX2_IDLE) return rc;      /* not an idle wire */
             break;  /* the caller polls; retrying here only multiplies the wait */
         }
         if (c->q.len > 0) {
             if (got) *got = queue_take(c, buf, cap);
-            return TIU_OK;
+            return TI_OK;
         }
     }
     /* An idle wire is not an error: a transport read says the same. */
-    tiu_error_clear();
+    ti_error_clear();
     if (got) *got = 0;
-    return TIU_OK;
+    return TI_OK;
 }

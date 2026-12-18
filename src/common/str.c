@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-void tiu_fmt_size(char *dst, size_t cap, uint64_t bytes) {
+void ti_fmt_size(char *dst, size_t cap, uint64_t bytes) {
     static const char *unit[] = { "B", "K", "M", "G", "T" };
     double v = (double)bytes;
     size_t i = 0;
@@ -11,7 +11,7 @@ void tiu_fmt_size(char *dst, size_t cap, uint64_t bytes) {
     else snprintf(dst, cap, "%.1f %s", v, unit[i]);
 }
 
-void tiu_fmt_hex(char *dst, size_t cap, const void *p, size_t n) {
+void ti_fmt_hex(char *dst, size_t cap, const void *p, size_t n) {
     static const char *d = "0123456789abcdef";
     const uint8_t *b = p;
     size_t i, o = 0;
@@ -23,7 +23,7 @@ void tiu_fmt_hex(char *dst, size_t cap, const void *p, size_t n) {
     dst[o] = '\0';
 }
 
-const char *tiu_method_name(uint16_t method) {
+const char *ti_method_name(uint16_t method) {
     switch (method) {
     case 0:  return "stored";
     case 8:  return "deflate";
@@ -32,14 +32,14 @@ const char *tiu_method_name(uint16_t method) {
     }
 }
 
-const char *tiu_basename(const char *path) {
+const char *ti_basename(const char *path) {
     const char *s;
     if (!path) return "";
     s = strrchr(path, '/');
     return s ? s + 1 : path;
 }
 
-int tiu_stricmp(const char *a, const char *b) {
+int ti_stricmp(const char *a, const char *b) {
     unsigned char ca, cb;
     if (a == b) return 0;
     if (!a) return -1;

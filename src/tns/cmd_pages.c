@@ -39,21 +39,21 @@
 #include <string.h>
 
 /* Defined in cmd_info.c; the tns group owns no header in this task. */
-int tiu_tns_cmd_load(const char *path, tiu_buf *raw, tiu_kind *kind, tiu_zip *z, bool *zopen);
-int tiu_tns_cmd_json_flush(tiu_json *j);
+int ti_tns_cmd_load(const char *path, ti_buf *raw, ti_kind *kind, ti_zip *z, bool *zopen);
+int ti_tns_cmd_json_flush(ti_json *j);
 
 /* Longest problem name or widget type kept. A longer one is cut, so a hostile
    entry cannot push the table across the screen. */
-#define TIU_PAGES_TEXT 64
+#define TI_PAGES_TEXT 64
 /* Element names remembered, which is one more than the deepest level that
    decides anything: <prob>, <card>, <wdgt>. */
-#define TIU_PAGES_DEPTH 3
+#define TI_PAGES_DEPTH 3
 
 /* One page of one problem. */
 typedef struct {
     const char *entry;                  /* the ProblemN.xml it came from */
-    char        pbname[TIU_PAGES_TEXT];
-    char        widget[TIU_PAGES_TEXT];
+    char        pbname[TI_PAGES_TEXT];
+    char        widget[TI_PAGES_TEXT];
     long        clay;
     uint32_t    page;                   /* 1-based, within its problem */
     bool        have_clay;
@@ -189,18 +189,18 @@ static bool problem_number(const char *name, uint32_t *out) {
 static int rows_push(page_row **rows, size_t *n, size_t *cap, const page_row *row) {
     if (*n == *cap) {
         size_t next = *cap ? *cap * 2 : 16;
-        page_row *grown = tiu_realloc(*rows, next * sizeof *grown);
+        page_row *grown = ti_realloc(*rows, next * sizeof *grown);
 
         if (grown == NULL) {
-            tiu_error_set(TIU_E_IO, "out of memory listing pages");
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "out of memory listing pages");
+            return TI_E_IO;
         }
         *rows = grown;
         *cap = next;
     }
     (*rows)[*n] = *row;
     (*n)++;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Every direct <card> of <prob> in one decoded ProblemN.xml, in document order,
@@ -209,15 +209,15 @@ static int rows_push(page_row **rows, size_t *n, size_t *cap, const page_row *ro
    scan rather than failing it, so a damaged entry still reports what it holds. */
 static int scan_problem(const unsigned char *p, size_t len, const char *entry,
                         page_row **rows, size_t *n, size_t *cap) {
-    char names[TIU_PAGES_DEPTH][TIU_PAGES_TEXT];
-    char pbname[TIU_PAGES_TEXT];
+    char names[TI_PAGES_DEPTH][TI_PAGES_TEXT];
+    char pbname[TI_PAGES_TEXT];
     size_t i = 0, depth = 0, last = (size_t)-1;
     uint32_t pages = 0;
-    int rc = TIU_OK;
+    int rc = TI_OK;
 
     memset(names, 0, sizeof names);
     pbname[0] = '\0';
-    while (i < len && rc == TIU_OK) {
+    while (i < len && rc == TI_OK) {
         size_t end, at, kept, tail;
         bool self_close;
         unsigned char c;
@@ -244,7 +244,7 @@ static int scan_problem(const unsigned char *p, size_t len, const char *entry,
             continue;
         }
         {
-            char name[TIU_PAGES_TEXT];
+            char name[TI_PAGES_TEXT];
 
             at = i + 1;
             kept = 0;
@@ -263,7 +263,7 @@ static int scan_problem(const unsigned char *p, size_t len, const char *entry,
             self_close = tail > at && p[tail - 1] == '/';
             /* Remember the name before deciding, but only where it matters:
                the parent of an element at depth d is the name held at d - 1. */
-            if (depth < TIU_PAGES_DEPTH) {
+            if (depth < TI_PAGES_DEPTH) {
                 snprintf(names[depth], sizeof names[depth], "%s", name);
             }
             if (depth == 0 && strcmp(name, "prob") == 0) {
@@ -271,7 +271,7 @@ static int scan_problem(const unsigned char *p, size_t len, const char *entry,
             } else if (depth == 1 && strcmp(name, "card") == 0
                        && strcmp(names[0], "prob") == 0) {
                 page_row row;
-                char clay[TIU_PAGES_TEXT];
+                char clay[TI_PAGES_TEXT];
 
                 memset(&row, 0, sizeof row);
                 row.entry = entry;
@@ -305,7 +305,7 @@ static int scan_problem(const unsigned char *p, size_t len, const char *entry,
 
 /* Inflate cap when the header leaves uncompressed_size at zero. A deflate
    stream cannot expand more than 1032 times. */
-static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
+static size_t plain_limit(const ti_zip_entry *e, size_t stored) {
     if (e->usize) return (size_t)e->usize;
     if (stored > ((size_t)-1 - 65536) / 1032) return (size_t)-1;
     return stored * 1032 + 65536;
@@ -314,21 +314,21 @@ static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
 /* The header's CRC and size describe the readable bytes, so an entry that lies
    about them is corrupt even when it decodes. A page list read out of it would
    be fiction, which is worse than an error. */
-static int check_entry(const tiu_zip_entry *e, const tiu_buf *plain) {
+static int check_entry(const ti_zip_entry *e, const ti_buf *plain) {
     uint32_t crc;
 
     if (e->usize != 0 && plain->len != (size_t)e->usize) {
-        tiu_error_set(TIU_E_FORMAT, "decodes to %zu bytes, the header says %lu",
+        ti_error_set(TI_E_FORMAT, "decodes to %zu bytes, the header says %lu",
                       plain->len, (unsigned long)e->usize);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
-    crc = tiu_crc32(plain->data, plain->len);
+    crc = ti_crc32(plain->data, plain->len);
     if (crc != e->crc32) {
-        tiu_error_set(TIU_E_FORMAT, "crc32 of the decoded bytes is %08x, the header says %08x",
+        ti_error_set(TI_E_FORMAT, "crc32 of the decoded bytes is %08x, the header says %08x",
                       (unsigned)crc, (unsigned)e->crc32);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Numeric order, so Problem2 is listed before Problem10: the container's own
@@ -371,34 +371,34 @@ static void print_pages(const page_row *rows, size_t n) {
 }
 
 static int print_json(const char *file, const page_row *rows, size_t n) {
-    tiu_json j;
+    ti_json j;
     size_t k;
 
-    tiu_json_init(&j);
-    tiu_json_obj_open(&j);
-    tiu_json_key(&j, "file");
-    tiu_json_str(&j, file);
-    tiu_json_key(&j, "pages");
-    tiu_json_arr_open(&j);
+    ti_json_init(&j);
+    ti_json_obj_open(&j);
+    ti_json_key(&j, "file");
+    ti_json_str(&j, file);
+    ti_json_key(&j, "pages");
+    ti_json_arr_open(&j);
     for (k = 0; k < n; k++) {
-        tiu_json_obj_open(&j);
-        tiu_json_key(&j, "entry");
-        tiu_json_str(&j, rows[k].entry);
-        tiu_json_key(&j, "pbname");
-        tiu_json_str(&j, rows[k].pbname);
-        tiu_json_key(&j, "clay");
-        if (rows[k].have_clay) tiu_json_int(&j, rows[k].clay);
-        else tiu_json_raw(&j, "null");
-        tiu_json_key(&j, "page");
-        tiu_json_uint(&j, rows[k].page);
-        tiu_json_key(&j, "widget");
-        if (rows[k].widget[0]) tiu_json_str(&j, rows[k].widget);
-        else tiu_json_raw(&j, "null");
-        tiu_json_obj_close(&j);
+        ti_json_obj_open(&j);
+        ti_json_key(&j, "entry");
+        ti_json_str(&j, rows[k].entry);
+        ti_json_key(&j, "pbname");
+        ti_json_str(&j, rows[k].pbname);
+        ti_json_key(&j, "clay");
+        if (rows[k].have_clay) ti_json_int(&j, rows[k].clay);
+        else ti_json_raw(&j, "null");
+        ti_json_key(&j, "page");
+        ti_json_uint(&j, rows[k].page);
+        ti_json_key(&j, "widget");
+        if (rows[k].widget[0]) ti_json_str(&j, rows[k].widget);
+        else ti_json_raw(&j, "null");
+        ti_json_obj_close(&j);
     }
-    tiu_json_arr_close(&j);
-    tiu_json_obj_close(&j);
-    return tiu_tns_cmd_json_flush(&j);
+    ti_json_arr_close(&j);
+    ti_json_obj_close(&j);
+    return ti_tns_cmd_json_flush(&j);
 }
 
 static void usage(void) {
@@ -407,12 +407,12 @@ static void usage(void) {
     fprintf(stderr, "FILE \"-\" reads the container from stdin.\n");
 }
 
-int tiu_cmd_doc_pages(int argc, char **argv) {
+int ti_cmd_doc_pages(int argc, char **argv) {
     const char *file = NULL;
-    bool json = tiu_g.json, opts = true;
-    tiu_buf raw, stored, plain;
-    tiu_zip z;
-    tiu_kind kind;
+    bool json = ti_g.json, opts = true;
+    ti_buf raw, stored, plain;
+    ti_zip z;
+    ti_kind kind;
     bool zopen = false;
     prob_slot *slots = NULL;
     page_row *rows = NULL;
@@ -429,41 +429,41 @@ int tiu_cmd_doc_pages(int argc, char **argv) {
         if (opts && a[0] == '-' && a[1] != '\0') {
             if (!strcmp(a, "--json")) {
                 json = true;
-                tiu_g.json = true;
+                ti_g.json = true;
                 continue;
             }
-            tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
+            ti_error_set(TI_E_USAGE, "unknown option %s", a);
             usage();
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
         if (npos++) {
-            tiu_error_set(TIU_E_USAGE, "unexpected argument %s", a);
+            ti_error_set(TI_E_USAGE, "unexpected argument %s", a);
             usage();
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
         file = a;
     }
     if (file == NULL) {
         usage();
-        return TIU_E_USAGE;
+        return TI_E_USAGE;
     }
 
-    tiu_buf_init(&raw);
-    tiu_buf_init(&stored);
-    tiu_buf_init(&plain);
+    ti_buf_init(&raw);
+    ti_buf_init(&stored);
+    ti_buf_init(&plain);
     memset(&z, 0, sizeof z);
 
-    rc = tiu_tns_cmd_load(file, &raw, &kind, &z, &zopen);
-    if (rc != TIU_OK) goto done;
+    rc = ti_tns_cmd_load(file, &raw, &kind, &z, &zopen);
+    if (rc != TI_OK) goto done;
     if (!zopen) {
-        tiu_error_set(TIU_E_FORMAT, "%s: %s, not a document container", file, tiu_kind_name(kind));
-        rc = TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "%s: %s, not a document container", file, ti_kind_name(kind));
+        rc = TI_E_FORMAT;
         goto done;
     }
 
-    slots = tiu_zalloc((z.count ? z.count : 1) * sizeof *slots);
+    slots = ti_zalloc((z.count ? z.count : 1) * sizeof *slots);
     if (slots == NULL) {
-        rc = TIU_E_IO;
+        rc = TI_E_IO;
         goto done;
     }
     for (k = 0; k < z.count; k++) {
@@ -476,36 +476,36 @@ int tiu_cmd_doc_pages(int argc, char **argv) {
     }
     sort_slots(slots, nslots);
 
-    for (k = 0; k < nslots && rc == TIU_OK; k++) {
-        const tiu_zip_entry *e = &z.entries[slots[k].index];
+    for (k = 0; k < nslots && rc == TI_OK; k++) {
+        const ti_zip_entry *e = &z.entries[slots[k].index];
 
-        tiu_buf_reset(&stored);
-        tiu_buf_reset(&plain);
-        rc = tiu_zip_raw(&z, e, &stored);
-        if (rc == TIU_OK) {
-            rc = tiu_tns_decode_entry(e, &stored, plain_limit(e, stored.len), &plain);
+        ti_buf_reset(&stored);
+        ti_buf_reset(&plain);
+        rc = ti_zip_raw(&z, e, &stored);
+        if (rc == TI_OK) {
+            rc = ti_tns_decode_entry(e, &stored, plain_limit(e, stored.len), &plain);
         }
-        if (rc == TIU_OK) rc = check_entry(e, &plain);
-        if (rc == TIU_OK) rc = scan_problem(plain.data, plain.len, e->name, &rows, &nrows, &rowcap);
-        if (rc != TIU_OK) {
+        if (rc == TI_OK) rc = check_entry(e, &plain);
+        if (rc == TI_OK) rc = scan_problem(plain.data, plain.len, e->name, &rows, &nrows, &rowcap);
+        if (rc != TI_OK) {
             /* The codec can only name the format; name the entry it refused. */
-            char detail[TIU_ERRMSG];
+            char detail[TI_ERRMSG];
 
-            snprintf(detail, sizeof detail, "%s", tiu_error_str());
-            tiu_error_set(rc, "%s: %s: %s", file, e->name, detail);
+            snprintf(detail, sizeof detail, "%s", ti_error_str());
+            ti_error_set(rc, "%s: %s: %s", file, e->name, detail);
         }
     }
-    if (rc != TIU_OK) goto done;
+    if (rc != TI_OK) goto done;
 
     if (json) rc = print_json(file, rows, nrows);
     else print_pages(rows, nrows);
 
 done:
-    tiu_free(slots);
-    tiu_free(rows);
-    if (zopen) tiu_zip_close(&z);
-    tiu_buf_free(&plain);
-    tiu_buf_free(&stored);
-    tiu_buf_free(&raw);
+    ti_free(slots);
+    ti_free(rows);
+    if (zopen) ti_zip_close(&z);
+    ti_buf_free(&plain);
+    ti_buf_free(&stored);
+    ti_buf_free(&raw);
     return rc;
 }

@@ -16,16 +16,16 @@ static int bad(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputs("\nusage: ti dev mv [-f] SRC DST\n", stderr);
-    return TIU_E_USAGE;
+    return TI_E_USAGE;
 }
 
-static int dev_open(tiu_session **out) {
-    char detail[TIU_ERRMSG];
-    int rc = tiu_session_open(out);
-    if (rc == TIU_OK) return TIU_OK;
-    snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "no device");
-    tiu_error_set(TIU_E_DEVICE, "no calculator on the usb transport: %s", detail);
-    return TIU_E_DEVICE;
+static int dev_open(ti_session **out) {
+    char detail[TI_ERRMSG];
+    int rc = ti_session_open(out);
+    if (rc == TI_OK) return TI_OK;
+    snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "no device");
+    ti_error_set(TI_E_DEVICE, "no calculator on the usb transport: %s", detail);
+    return TI_E_DEVICE;
 }
 
 static bool read_yes(void) {
@@ -34,13 +34,13 @@ static bool read_yes(void) {
     return line[0] == 'y' || line[0] == 'Y';
 }
 
-int tiu_cmd_dev_mv(int argc, char **argv) {
+int ti_cmd_dev_mv(int argc, char **argv) {
     const char *src = NULL, *dst = NULL;
-    tiu_session *s = NULL;
-    tiu_dev_entry entry;
-    tiu_json j;
+    ti_session *s = NULL;
+    ti_dev_entry entry;
+    ti_json j;
     bool force = false, exists = false;
-    char detail[TIU_ERRMSG];
+    char detail[TI_ERRMSG];
     int rc, i, npos = 0, only_pos = 0;
 
     for (i = 0; i < argc; i++) {
@@ -66,65 +66,65 @@ int tiu_cmd_dev_mv(int argc, char **argv) {
     if (!strcmp(src, dst)) return bad("source and destination are the same: %s", src);
 
     rc = dev_open(&s);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
     memset(&entry, 0, sizeof entry);
-    if (tiu_fs_attr(s, src, &entry) != TIU_OK) {
-        snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "rejected");
-        tiu_session_close(s);
-        tiu_error_set(TIU_E_DEVICE, "cannot read %s: %s", src, detail);
-        return TIU_E_DEVICE;
+    if (ti_fs_attr(s, src, &entry) != TI_OK) {
+        snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "rejected");
+        ti_session_close(s);
+        ti_error_set(TI_E_DEVICE, "cannot read %s: %s", src, detail);
+        return TI_E_DEVICE;
     }
 
     memset(&entry, 0, sizeof entry);
-    if (tiu_fs_attr(s, dst, &entry) == TIU_OK) exists = true;
+    if (ti_fs_attr(s, dst, &entry) == TI_OK) exists = true;
 
-    if (exists && !tiu_g.dry_run && !force) {
+    if (exists && !ti_g.dry_run && !force) {
         if (!isatty(STDIN_FILENO)) {
-            tiu_session_close(s);
+            ti_session_close(s);
             return bad("%s exists on the device: pass -f to replace it", dst);
         }
         fprintf(stderr, "ti: moving %s onto %s destroys the latter: continue? [y/N] ", src, dst);
         fflush(stderr);
         if (!read_yes()) {
             fprintf(stderr, "ti: skipped %s\n", dst);
-            tiu_session_close(s);
-            return TIU_OK;
+            ti_session_close(s);
+            return TI_OK;
         }
     }
-    if (tiu_g.dry_run) {
+    if (ti_g.dry_run) {
         if (exists) fprintf(stderr, "ti: would destroy %s\n", dst);
         fprintf(stderr, "ti: would move %s to %s\n", src, dst);
-        tiu_session_close(s);
+        ti_session_close(s);
         s = NULL;
     } else {
-        rc = tiu_fs_move(s, src, dst);
-        if (rc != TIU_OK) {
-            snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "rejected");
-            tiu_session_close(s);
-            tiu_error_set(TIU_E_DEVICE, "cannot move %s to %s: %s", src, dst, detail);
-            return TIU_E_DEVICE;
+        rc = ti_fs_move(s, src, dst);
+        if (rc != TI_OK) {
+            snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "rejected");
+            ti_session_close(s);
+            ti_error_set(TI_E_DEVICE, "cannot move %s to %s: %s", src, dst, detail);
+            return TI_E_DEVICE;
         }
         /* Only now, once the device has taken it: a refused move must never
            leave a log claiming the destination is gone. */
         if (exists) fprintf(stderr, "ti: replaced %s\n", dst);
-        tiu_progress("moved %s to %s", src, dst);
-        tiu_session_close(s);
+        ti_progress("moved %s to %s", src, dst);
+        ti_session_close(s);
         s = NULL;
     }
 
-    if (tiu_g.json) {
-        tiu_json_init(&j);
-        tiu_json_obj_open(&j);
-        tiu_json_key(&j, "from");
-        tiu_json_str(&j, src);
-        tiu_json_key(&j, "to");
-        tiu_json_str(&j, dst);
-        tiu_json_key(&j, "dry_run");
-        tiu_json_bool(&j, tiu_g.dry_run);
-        tiu_json_obj_close(&j);
-        printf("%s\n", tiu_json_text(&j));
-        tiu_json_free(&j);
+    if (ti_g.json) {
+        ti_json_init(&j);
+        ti_json_obj_open(&j);
+        ti_json_key(&j, "from");
+        ti_json_str(&j, src);
+        ti_json_key(&j, "to");
+        ti_json_str(&j, dst);
+        ti_json_key(&j, "dry_run");
+        ti_json_bool(&j, ti_g.dry_run);
+        ti_json_obj_close(&j);
+        printf("%s\n", ti_json_text(&j));
+        ti_json_free(&j);
     }
-    return TIU_OK;
+    return TI_OK;
 }

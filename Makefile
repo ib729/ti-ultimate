@@ -13,7 +13,7 @@ TESTS := $(patsubst tests/%.c,build/tests/%,$(wildcard tests/test_*.c))
 
 USB := $(shell printf '#include <libusb-1.0/libusb.h>\n' | $(CC) $(filter-out -MMD -MP,$(CFLAGS)) -E -x c - >/dev/null 2>&1 && echo 1 || echo 0)
 ifeq ($(USB),1)
-CFLAGS += -DTIU_HAVE_LIBUSB=1
+CFLAGS += -DTI_HAVE_LIBUSB=1
 CFLAGS += $(shell pkg-config --cflags libusb-1.0 2>/dev/null)
 LDLIBS += $(shell pkg-config --libs libusb-1.0 2>/dev/null || echo -lusb-1.0)
 else

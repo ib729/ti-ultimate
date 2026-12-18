@@ -13,7 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-int tiu_cmd_dev_sendos(int argc, char **argv);
+int ti_cmd_dev_sendos(int argc, char **argv);
 
 #define SID_OS 0x4080
 /* The packet shape this command sends: the opcode plus 253 image bytes, the
@@ -30,14 +30,14 @@ static const uint8_t NOT_DONE[]   = { 0xFF, 0x00 };
 static const uint8_t JUNK[]       = { 0x07, 0x10 };
 
 static char g_dir[] = "/tmp/ti-sendos-test-XXXXXX";
-static tiu_buf g_img;
+static ti_buf g_img;
 
 /* A deterministic image: byte i is i*7+3, so every chunk asserts content, not
    padding. */
 static int make_image(size_t size_bytes) {
     size_t i;
-    tiu_buf_free(&g_img);
-    if (tiu_buf_reserve(&g_img, size_bytes) != TIU_OK) return 0;
+    ti_buf_free(&g_img);
+    if (ti_buf_reserve(&g_img, size_bytes) != TI_OK) return 0;
     for (i = 0; i < size_bytes; i++) g_img.data[i] = (uint8_t)(i * 7 + 3);
     g_img.len = size_bytes;
     return 1;
@@ -59,7 +59,7 @@ static void bundle_path(const char *name, char *dst, size_t cap) {
 }
 
 /* Substring search over a captured stdout, which is not NUL-terminated. */
-static bool contains(const tiu_buf *b, const char *s) {
+static bool contains(const ti_buf *b, const char *s) {
     size_t n = strlen(s), i;
     if (b->len < n) return false;
     for (i = 0; i + n <= b->len; i++) {
@@ -107,11 +107,11 @@ static int run_forced(const char *path) {
     argv[0] = (char *)path;
     argv[1] = (char *)"-f";
     argv[2] = NULL;
-    return discard_stdout(tiu_cmd_dev_sendos, 2, argv);
+    return discard_stdout(ti_cmd_dev_sendos, 2, argv);
 }
 
 static void check_chunk(const wire_frame *f, uint8_t seq, size_t off, size_t n) {
-    uint8_t want[TIU_LINK_MAX_SMALL];
+    uint8_t want[TI_LINK_MAX_SMALL];
 
     CHECK(f->hd.src_sid == HOST_SID_3);
     CHECK(f->hd.dst_sid == SID_OS);
@@ -126,31 +126,31 @@ static void check_chunk(const wire_frame *f, uint8_t seq, size_t off, size_t n) 
 
 static void test_happy_600(void) {
     wire_frame f[WIRE_MAX];
-    tiu_buf receipt;
+    ti_buf receipt;
     char path[128], want[192];
     size_t n;
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(600));
     CHECK(write_bundle("bundle.tco"));
     bundle_path("bundle.tco", path, sizeof path);
     q_sendos_happy(600);
 
-    tiu_buf_init(&receipt);
-    rc = capture_stdout(&receipt, tiu_cmd_dev_sendos, 2, (char *[]){ path, (char *)"-f", NULL });
-    CHECK(rc == TIU_OK);
-    if (rc != TIU_OK) { printf("  last error: %s\n", tiu_error_str()); return; }
+    ti_buf_init(&receipt);
+    rc = capture_stdout(&receipt, ti_cmd_dev_sendos, 2, (char *[]){ path, (char *)"-f", NULL });
+    CHECK(rc == TI_OK);
+    if (rc != TI_OK) { printf("  last error: %s\n", ti_error_str()); return; }
 
-    n = frames_collect(tiu_mock_sent(), f, WIRE_MAX);
+    n = frames_collect(ti_mock_sent(), f, WIRE_MAX);
     /* Bring-up (5), the info disconnect, two descriptor packets and the
        acknowledgement each draws, the extension round trip and its ack, the
        OS disconnect, begin, the ack the begin's reply draws, three data
        chunks with the verdict's acknowledgement and the two progress
        acknowledgements, and the closing disconnect: 22. */
     CHECK(n == 22);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 4);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 4);
 
     /* The begin packet: 03 and the bundle length, big-endian. */
     CHECK(f[13].hd.dst_sid == SID_OS);
@@ -184,8 +184,8 @@ static void test_happy_600(void) {
     snprintf(want, sizeof want, "sent %s (600 B)\n", path);
     CHECK(receipt.len == strlen(want));
     CHECK(receipt.len && memcmp(receipt.data, want, receipt.len) == 0);
-    tiu_buf_free(&receipt);
-    CHECK(tiu_mock_closes() == 1);
+    ti_buf_free(&receipt);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* An exact multiple of the packet size: 506 = 2 * 253, no short last chunk. */
@@ -194,15 +194,15 @@ static void test_boundary_506(void) {
     char path[128];
     size_t n, at;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(506));
     CHECK(write_bundle("bundle.tco"));
     bundle_path("bundle.tco", path, sizeof path);
     q_sendos_happy(506);
 
-    CHECK(run_forced(path) == TIU_OK);
-    n = frames_collect(tiu_mock_sent(), f, WIRE_MAX);
+    CHECK(run_forced(path) == TI_OK);
+    n = frames_collect(ti_mock_sent(), f, WIRE_MAX);
     for (at = 0; at < n; at++) {
         if (f[at].hd.dst_sid == SID_OS && f[at].hd.ack == 0 &&
             f[at].hd.src_sid != SID_DROP) break;
@@ -215,8 +215,8 @@ static void test_boundary_506(void) {
         check_chunk(&f[at + 2], 8, 0, 253);
         check_chunk(&f[at + 4], 9, 253, 253);
     }
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 3);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 3);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* A bundle that fits one packet: the header verdict arrives with nothing left
@@ -225,17 +225,17 @@ static void test_one_packet_253(void) {
     wire_frame f[WIRE_MAX];
     char path[128];
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(253));
     CHECK(write_bundle("bundle.tco"));
     bundle_path("bundle.tco", path, sizeof path);
     q_sendos_happy(253);
 
-    CHECK(run_forced(path) == TIU_OK);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 2);
-    CHECK(frames_collect(tiu_mock_sent(), f, WIRE_MAX) > 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_OK);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 2);
+    CHECK(frames_collect(ti_mock_sent(), f, WIRE_MAX) > 0);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* Refusals at the begin stage: any FF, and the "not an OS I can install"
@@ -249,30 +249,30 @@ static void test_begin_refusals(void) {
     CHECK(write_bundle("bundle.tco"));
     bundle_path("bundle.tco", path, sizeof path);
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, NULL, 0, NULL, 0);
     q_dev(SID_OS, HOST_SID_3, 1, ff, sizeof ff);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 1);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 1);
+    CHECK(ti_mock_closes() == 1);
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, NULL, 0, NULL, 0);
     q_dev(SID_OS, HOST_SID_3, 1, not_os, sizeof not_os);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 1);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 1);
+    CHECK(ti_mock_closes() == 1);
 
     /* No answer at all to the begin packet: an idle wire is a device error,
        not silence to wait out. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, NULL, 0, NULL, 0);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 1);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 1);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* What comes after a data chunk in the header phase: a refusal, a bare 04
@@ -284,34 +284,34 @@ static void test_header_stages(void) {
     bundle_path("bundle.tco", path, sizeof path);
 
     /* The header is refused after the first chunk: no second chunk goes out. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(600));
     CHECK(write_bundle("bundle.tco"));
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, ABORTED, sizeof ABORTED);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 2);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 2);
+    CHECK(ti_mock_closes() == 1);
 
     /* A 04 verdict with no bundle left: the image is too short to be an OS. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(100));
     CHECK(write_bundle("bundle.tco"));
     q_sendos(100, &BEGIN_OK, sizeof BEGIN_OK, more, sizeof more);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 2);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 2);
+    CHECK(ti_mock_closes() == 1);
 
     /* A verdict that is neither 04 nor FF 00. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(600));
     CHECK(write_bundle("bundle.tco"));
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, JUNK, sizeof JUNK);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 2);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 2);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* After the upload the calculator owns the wire: 06 progress to 0x65, an FF
@@ -325,62 +325,62 @@ static void test_terminals(void) {
     CHECK(write_bundle("bundle.tco"));
 
     /* 06 64 is 100% and not the end; the documented 0x65 is. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos_happy(600);
-    CHECK(run_forced(path) == TIU_OK);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_OK);
+    CHECK(ti_mock_closes() == 1);
 
     /* A late abort: 06 64 then FF 04. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, VERDICT_OK, sizeof VERDICT_OK);
     q_dev(SID_OS, HOST_SID_3, 1, PCT_100, sizeof PCT_100);
     q_dev(SID_OS, HOST_SID_3, 1, ABORTED, sizeof ABORTED);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 4);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 4);
+    CHECK(ti_mock_closes() == 1);
 
     /* FF 00 after the upload is not a completion. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, VERDICT_OK, sizeof VERDICT_OK);
     q_dev(SID_OS, HOST_SID_3, 1, NOT_DONE, sizeof NOT_DONE);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 4);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 4);
+    CHECK(ti_mock_closes() == 1);
 
     /* The wire goes quiet mid-write. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, VERDICT_OK, sizeof VERDICT_OK);
     q_dev(SID_OS, HOST_SID_3, 1, PCT_100, sizeof PCT_100);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 4);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 4);
+    CHECK(ti_mock_closes() == 1);
 
     /* A progress reply that is not 06 <percent>. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, VERDICT_OK, sizeof VERDICT_OK);
     q_dev(SID_OS, HOST_SID_3, 1, JUNK, sizeof JUNK);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 4);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 4);
+    CHECK(ti_mock_closes() == 1);
 
     /* An endless progress bar is stuck, not successful: the read bound ends
        the wait with an error. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_sendos(600, &BEGIN_OK, sizeof BEGIN_OK, VERDICT_OK, sizeof VERDICT_OK);
     {
         static const uint8_t zero[] = { 0x06, 0x00 };
         int i;
         for (i = 0; i < 1024; i++) q_dev(SID_OS, HOST_SID_3, 1, zero, sizeof zero);
     }
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 4);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 4);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* The device gates: run level, battery, and the calculator's own idea of
@@ -396,61 +396,61 @@ static void test_preflight_gates(void) {
     CHECK(write_bundle("bundle.tco"));
 
     /* Recovery mode. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(1, 0x7F, 1, 0x0E);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 0);
+    CHECK(ti_mock_closes() == 1);
 
     /* A battery at 10%: TI's 25% minimum. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(2, 10, 1, 0x0E);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 0);
+    CHECK(ti_mock_closes() == 1);
 
     /* The explicit low-battery code. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(2, 0xF1, 1, 0x0E);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 0);
+    CHECK(ti_mock_closes() == 1);
 
     /* A CX CAS asking for .tcc while the bundle is .tco. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(2, 0x7F, 1, 0x0E);
     q_extension(ext_tcc, sizeof ext_tcc);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 0);
+    CHECK(ti_mock_closes() == 1);
 
     /* An extension reply with no NUL in it is malformed, not a suffix. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(2, 0x7F, 1, 0x0E);
     q_extension(ext_bad, sizeof ext_bad);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 0);
+    CHECK(ti_mock_closes() == 1);
 
     /* A reply that is not command 03 at all. */
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
     q_info_answers(2, 0x7F, 1, 0x0E);
     q_extension(ext_wrong, sizeof ext_wrong);
-    CHECK(run_forced(path) == TIU_E_DEVICE);
-    CHECK(frames_to(tiu_mock_sent(), SID_OS) == 0);
-    CHECK(tiu_mock_closes() == 1);
+    CHECK(run_forced(path) == TI_E_DEVICE);
+    CHECK(frames_to(ti_mock_sent(), SID_OS) == 0);
+    CHECK(ti_mock_closes() == 1);
 }
 
 /* Everything that fails before the transport is ever selected. */
@@ -459,8 +459,8 @@ static void test_local_errors(void) {
     char *argv[3];
     FILE *f;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
 
     {
         char *none[] = { NULL };
@@ -469,11 +469,11 @@ static void test_local_errors(void) {
         char *noext[] = { (char *)"bundle", (char *)"-f" };
         char *wrong[] = { (char *)"bundle.abc", (char *)"-f" };
 
-        CHECK(tiu_cmd_dev_sendos(0, none) == TIU_E_USAGE);
-        CHECK(tiu_cmd_dev_sendos(2, two) == TIU_E_USAGE);
-        CHECK(tiu_cmd_dev_sendos(2, dash) == TIU_E_USAGE);
-        CHECK(tiu_cmd_dev_sendos(2, noext) == TIU_E_USAGE);
-        CHECK(tiu_cmd_dev_sendos(2, wrong) == TIU_E_USAGE);
+        CHECK(ti_cmd_dev_sendos(0, none) == TI_E_USAGE);
+        CHECK(ti_cmd_dev_sendos(2, two) == TI_E_USAGE);
+        CHECK(ti_cmd_dev_sendos(2, dash) == TI_E_USAGE);
+        CHECK(ti_cmd_dev_sendos(2, noext) == TI_E_USAGE);
+        CHECK(ti_cmd_dev_sendos(2, wrong) == TI_E_USAGE);
     }
 
     /* A file that is not there. */
@@ -481,12 +481,12 @@ static void test_local_errors(void) {
     argv[0] = path;
     argv[1] = (char *)"-f";
     argv[2] = NULL;
-    CHECK(tiu_cmd_dev_sendos(2, argv) == TIU_E_IO);
+    CHECK(ti_cmd_dev_sendos(2, argv) == TI_E_IO);
 
     /* A directory named like a bundle. */
     bundle_path("dir.tco", path, sizeof path);
     mkdir(path, 0755);
-    CHECK(tiu_cmd_dev_sendos(2, argv) == TIU_E_IO);
+    CHECK(ti_cmd_dev_sendos(2, argv) == TI_E_IO);
     rmdir(path);
 
     /* An empty bundle. */
@@ -494,7 +494,7 @@ static void test_local_errors(void) {
     CHECK(write_bundle("empty.tco"));
     bundle_path("empty.tco", path, sizeof path);
     argv[0] = path;
-    CHECK(tiu_cmd_dev_sendos(2, argv) == TIU_E_IO);
+    CHECK(ti_cmd_dev_sendos(2, argv) == TI_E_IO);
 
     /* Past the size cap by one byte, without reading 64 MiB in: a sparse file
        is big on paper and empty on disk. */
@@ -506,11 +506,11 @@ static void test_local_errors(void) {
         CHECK(fputc(0, f) != EOF);
         fclose(f);
         argv[0] = sparse;
-        CHECK(tiu_cmd_dev_sendos(2, argv) == TIU_E_IO);
+        CHECK(ti_cmd_dev_sendos(2, argv) == TI_E_IO);
     }
 
-    CHECK(tiu_mock_sent()->len == 0);
-    CHECK(tiu_mock_closes() == 0);
+    CHECK(ti_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 0);
 }
 
 /* Without -f on a non-tty stdin the command refuses before the transport is
@@ -520,79 +520,79 @@ static void test_no_consent(void) {
     char *argv[2];
 
     CHECK(freopen("/dev/null", "r", stdin) == stdin);
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(600));
     CHECK(write_bundle("bundle.tco"));
     bundle_path("bundle.tco", path, sizeof path);
     argv[0] = path;
     argv[1] = NULL;
 
-    CHECK(tiu_cmd_dev_sendos(1, argv) == TIU_E_USAGE);
-    CHECK(tiu_mock_sent()->len == 0);
-    CHECK(tiu_mock_closes() == 0);
+    CHECK(ti_cmd_dev_sendos(1, argv) == TI_E_USAGE);
+    CHECK(ti_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 0);
 }
 
 /* A dry run is local preflight only: nothing is sent, nothing is opened, and
    the JSON receipt says dry_run. */
 static void test_dry_run(void) {
-    tiu_buf receipt;
+    ti_buf receipt;
     char path[128];
     char *argv[2];
-    bool saved_json = tiu_g.json;
+    bool saved_json = ti_g.json;
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     CHECK(make_image(600));
     CHECK(write_bundle("bundle.tco"));
     bundle_path("bundle.tco", path, sizeof path);
     argv[0] = path;
     argv[1] = NULL;
 
-    tiu_g.dry_run = true;
-    tiu_buf_init(&receipt);
-    rc = capture_stdout(&receipt, tiu_cmd_dev_sendos, 1, argv);
-    tiu_g.dry_run = false;
-    CHECK(rc == TIU_OK);
-    CHECK(tiu_mock_sent()->len == 0);
-    CHECK(tiu_mock_closes() == 0);
+    ti_g.dry_run = true;
+    ti_buf_init(&receipt);
+    rc = capture_stdout(&receipt, ti_cmd_dev_sendos, 1, argv);
+    ti_g.dry_run = false;
+    CHECK(rc == TI_OK);
+    CHECK(ti_mock_sent()->len == 0);
+    CHECK(ti_mock_closes() == 0);
     CHECK(receipt.len == 0);
-    tiu_buf_free(&receipt);
+    ti_buf_free(&receipt);
 
-    tiu_g.json = true;
-    tiu_g.dry_run = true;
-    tiu_buf_init(&receipt);
-    rc = capture_stdout(&receipt, tiu_cmd_dev_sendos, 1, argv);
-    tiu_g.json = saved_json;
-    tiu_g.dry_run = false;
-    CHECK(rc == TIU_OK);
+    ti_g.json = true;
+    ti_g.dry_run = true;
+    ti_buf_init(&receipt);
+    rc = capture_stdout(&receipt, ti_cmd_dev_sendos, 1, argv);
+    ti_g.json = saved_json;
+    ti_g.dry_run = false;
+    CHECK(rc == TI_OK);
     CHECK(receipt.len > 0 && receipt.data[0] == '{');
     CHECK(contains(&receipt, "\"dry_run\": true"));
-    tiu_buf_free(&receipt);
+    ti_buf_free(&receipt);
 }
 
 /* The success receipt with --json says sent, never installed. */
 static void test_json_sent(void) {
-    tiu_buf receipt;
+    ti_buf receipt;
     char path[128];
-    bool saved_json = tiu_g.json;
+    bool saved_json = ti_g.json;
     int rc;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     bundle_path("bundle.tco", path, sizeof path);
     q_sendos_happy(600);
 
-    tiu_g.json = true;
-    tiu_buf_init(&receipt);
-    rc = capture_stdout(&receipt, tiu_cmd_dev_sendos, 2, (char *[]){ path, (char *)"-f", NULL });
-    tiu_g.json = saved_json;
-    CHECK(rc == TIU_OK);
+    ti_g.json = true;
+    ti_buf_init(&receipt);
+    rc = capture_stdout(&receipt, ti_cmd_dev_sendos, 2, (char *[]){ path, (char *)"-f", NULL });
+    ti_g.json = saved_json;
+    CHECK(rc == TI_OK);
     CHECK(contains(&receipt, "\"status\": \"sent\""));
     CHECK(!contains(&receipt, "installed"));
-    tiu_buf_free(&receipt);
-    CHECK(tiu_mock_closes() == 1);
+    ti_buf_free(&receipt);
+    CHECK(ti_mock_closes() == 1);
 }
 
 int main(void) {

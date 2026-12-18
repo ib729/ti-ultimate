@@ -33,18 +33,18 @@ static void check(int cond, const char *what, int line) {
 
 #define CHECK(cond) check((cond) ? 1 : 0, #cond, __LINE__)
 
-static bool closed(const tiu_zip *z) {
+static bool closed(const ti_zip *z) {
     return z->entries == NULL && z->count == 0 && z->data == NULL && z->size == 0
            && !z->mangled_first && z->version == 0;
 }
 
-static bool open_ok(const uint8_t *img, size_t len, tiu_zip *z, int line) {
-    int rc = tiu_zip_open(img, len, z);
+static bool open_ok(const uint8_t *img, size_t len, ti_zip *z, int line) {
+    int rc = ti_zip_open(img, len, z);
 
     checks++;
-    if (rc != TIU_OK) {
+    if (rc != TI_OK) {
         failures++;
-        printf("FAIL line %d: open failed: %s\n", line, tiu_error_str());
+        printf("FAIL line %d: open failed: %s\n", line, ti_error_str());
         return false;
     }
     return true;
@@ -53,17 +53,17 @@ static bool open_ok(const uint8_t *img, size_t len, tiu_zip *z, int line) {
 #define OPEN_OK(img, len, z) open_ok((const uint8_t *)(img), (len), (z), __LINE__)
 
 static void must_fail(const uint8_t *img, size_t len, const char *what, int line) {
-    tiu_zip z;
-    int rc = tiu_zip_open(img, len, &z);
+    ti_zip z;
+    int rc = ti_zip_open(img, len, &z);
 
     checks++;
-    if (rc == TIU_OK) {
+    if (rc == TI_OK) {
         failures++;
         printf("FAIL line %d: %s was accepted\n", line, what);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
         return;
     }
-    if (tiu_error_str()[0] == '\0') {
+    if (ti_error_str()[0] == '\0') {
         failures++;
         printf("FAIL line %d: %s failed with an empty message\n", line, what);
     }
@@ -71,7 +71,7 @@ static void must_fail(const uint8_t *img, size_t len, const char *what, int line
         failures++;
         printf("FAIL line %d: %s left a half-open container\n", line, what);
     }
-    tiu_zip_close(&z);
+    ti_zip_close(&z);
 }
 
 #define MUST_FAIL(img, len, what) must_fail((const uint8_t *)(img), (len), (what), __LINE__)
@@ -115,7 +115,7 @@ static void sink_put(sink *s, const void *p, size_t n) {
         uint8_t *grown;
 
         while (want < s->len + n) want *= 2;
-        grown = tiu_realloc(s->p, want);
+        grown = ti_realloc(s->p, want);
         if (!grown) {
             printf("FAIL builder out of memory\n");
             failures++;
@@ -131,14 +131,14 @@ static void sink_put(sink *s, const void *p, size_t n) {
 static void put16(sink *s, uint16_t v) {
     uint8_t b[2];
 
-    tiu_wr16le(b, v);
+    ti_wr16le(b, v);
     sink_put(s, b, sizeof b);
 }
 
 static void put32(sink *s, uint32_t v) {
     uint8_t b[4];
 
-    tiu_wr32le(b, v);
+    ti_wr32le(b, v);
     sink_put(s, b, sizeof b);
 }
 
@@ -232,21 +232,21 @@ static uint8_t *build(const bitem *items, size_t n, const bopts *opt, size_t *le
 
 /* ---- the real document -------------------------------------------------- */
 
-static int load(const char *const *paths, size_t n, tiu_buf *out) {
+static int load(const char *const *paths, size_t n, ti_buf *out) {
     size_t i;
 
-    tiu_buf_init(out);
+    ti_buf_init(out);
     for (i = 0; i < n; i++) {
-        tiu_buf_free(out);
-        tiu_buf_init(out);
-        if (tiu_buf_read_file(paths[i], out) == TIU_OK && out->len > 0) return 0;
+        ti_buf_free(out);
+        ti_buf_init(out);
+        if (ti_buf_read_file(paths[i], out) == TI_OK && out->len > 0) return 0;
     }
-    tiu_buf_free(out);
-    tiu_buf_init(out);
+    ti_buf_free(out);
+    ti_buf_init(out);
     return -1;
 }
 
-static int load_plantilla(tiu_buf *out) {
+static int load_plantilla(ti_buf *out) {
     static const char *const paths[] = {
         "tns-tool-wasm/convert/plantilla.tns",
         "../tns-tool-wasm/convert/plantilla.tns",
@@ -256,7 +256,7 @@ static int load_plantilla(tiu_buf *out) {
     return load(paths, sizeof paths / sizeof paths[0], out);
 }
 
-static int load_prg(tiu_buf *out) {
+static int load_prg(ti_buf *out) {
     static const char *const paths[] = {
         "tns-tool-wasm/tests/fixtures/colors_ndless.tns",
         "../tns-tool-wasm/tests/fixtures/colors_ndless.tns",
@@ -267,10 +267,10 @@ static int load_prg(tiu_buf *out) {
 }
 
 static void test_real_document(void) {
-    tiu_buf file;
-    tiu_zip z;
-    tiu_buf stored, plain;
-    const tiu_zip_entry *e;
+    ti_buf file;
+    ti_zip z;
+    ti_buf stored, plain;
+    const ti_zip_entry *e;
     int rc;
 
     if (load_plantilla(&file) != 0) {
@@ -280,7 +280,7 @@ static void test_real_document(void) {
         return;
     }
     if (!OPEN_OK(file.data, file.len, &z)) {
-        tiu_buf_free(&file);
+        ti_buf_free(&file);
         return;
     }
 
@@ -315,50 +315,50 @@ static void test_real_document(void) {
     CHECK(e->usize == 13757);
     CHECK(e->crc32 == 0x0072D542u);
 
-    CHECK(tiu_zip_index(&z, "Document.xml") == 0);
-    CHECK(tiu_zip_index(&z, "q.py") == 2);
-    CHECK(tiu_zip_index(&z, "q.pz") == -1);
-    CHECK(tiu_zip_index(&z, "") == -1);
-    CHECK(tiu_zip_find(&z, "Problem1.xml") == &z.entries[1]);
-    CHECK(tiu_zip_find(&z, "nope") == NULL);
+    CHECK(ti_zip_index(&z, "Document.xml") == 0);
+    CHECK(ti_zip_index(&z, "q.py") == 2);
+    CHECK(ti_zip_index(&z, "q.pz") == -1);
+    CHECK(ti_zip_index(&z, "") == -1);
+    CHECK(ti_zip_find(&z, "Problem1.xml") == &z.entries[1]);
+    CHECK(ti_zip_find(&z, "nope") == NULL);
 
     /* Raw bytes are the stored bytes: q.py is method 8, so inflating them must
        give exactly the declared plaintext back, CRC and all. */
-    tiu_buf_init(&stored);
-    tiu_buf_init(&plain);
-    rc = tiu_zip_raw(&z, &z.entries[2], &stored);
-    CHECK(rc == TIU_OK);
+    ti_buf_init(&stored);
+    ti_buf_init(&plain);
+    rc = ti_zip_raw(&z, &z.entries[2], &stored);
+    CHECK(rc == TI_OK);
     CHECK(stored.len == 2510);
-    if (rc == TIU_OK) {
-        rc = tiu_inflate(stored.data, stored.len, z.entries[2].usize, &plain);
-        CHECK(rc == TIU_OK);
+    if (rc == TI_OK) {
+        rc = ti_inflate(stored.data, stored.len, z.entries[2].usize, &plain);
+        CHECK(rc == TI_OK);
         CHECK(plain.len == 13757);
-        CHECK(tiu_crc32(plain.data, plain.len) == z.entries[2].crc32);
+        CHECK(ti_crc32(plain.data, plain.len) == z.entries[2].crc32);
     }
     /* A second call into the same buffer replaces, never appends. */
-    rc = tiu_zip_raw(&z, &z.entries[2], &stored);
-    CHECK(rc == TIU_OK);
+    rc = ti_zip_raw(&z, &z.entries[2], &stored);
+    CHECK(rc == TI_OK);
     CHECK(stored.len == 2510);
 
     /* Method 13 payloads are handed over as stored, still encrypted. */
-    rc = tiu_zip_raw(&z, &z.entries[0], &stored);
-    CHECK(rc == TIU_OK);
+    rc = ti_zip_raw(&z, &z.entries[0], &stored);
+    CHECK(rc == TI_OK);
     CHECK(stored.len == 509);
-    CHECK(tiu_rd32be(stored.data + 0) == tiu_rd32be(file.data + 0x30));
+    CHECK(ti_rd32be(stored.data + 0) == ti_rd32be(file.data + 0x30));
     CHECK(memcmp(stored.data, file.data + 0x30, 509) == 0);
 
-    tiu_buf_free(&plain);
-    tiu_buf_free(&stored);
-    tiu_zip_close(&z);
+    ti_buf_free(&plain);
+    ti_buf_free(&stored);
+    ti_zip_close(&z);
     CHECK(closed(&z));
-    tiu_zip_close(&z);                         /* idempotent */
-    tiu_buf_free(&file);
+    ti_zip_close(&z);                         /* idempotent */
+    ti_buf_free(&file);
 }
 
 /* ---- truncation --------------------------------------------------------- */
 
 static void test_real_truncation(void) {
-    tiu_buf file;
+    ti_buf file;
     size_t cut;
     int accepted = 0, silent = 0, leaked = 0;
 
@@ -369,16 +369,16 @@ static void test_real_truncation(void) {
         return;
     }
     for (cut = 0; cut < file.len; cut++) {
-        tiu_zip z;
-        int rc = tiu_zip_open(file.data, cut, &z);
+        ti_zip z;
+        int rc = ti_zip_open(file.data, cut, &z);
 
-        if (rc == TIU_OK) {
+        if (rc == TI_OK) {
             accepted++;
-            tiu_zip_close(&z);
+            ti_zip_close(&z);
             continue;
         }
-        if (tiu_error_str()[0] == '\0') silent++;
-        tiu_zip_close(&z);
+        if (ti_error_str()[0] == '\0') silent++;
+        ti_zip_close(&z);
         if (!closed(&z)) leaked++;
         checks++;
     }
@@ -390,35 +390,35 @@ static void test_real_truncation(void) {
     /* The whole file still opens, so the loop above did not just measure a
        reader that rejects everything. */
     {
-        tiu_zip z;
+        ti_zip z;
 
-        CHECK(tiu_zip_open(file.data, file.len, &z) == TIU_OK);
+        CHECK(ti_zip_open(file.data, file.len, &z) == TI_OK);
         CHECK(z.count == 3);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_buf_free(&file);
+    ti_buf_free(&file);
 }
 
 /* ---- things that are not documents -------------------------------------- */
 
 static void test_not_a_document(void) {
-    tiu_zip z;
-    tiu_buf file;
+    ti_zip z;
+    ti_buf file;
     uint8_t prg[4] = { 'P', 'R', 'G', 0x00 };
     uint8_t zeros[512];
     uint8_t tag_only[20];
     uint8_t trailer_only[22];
     size_t i;
 
-    CHECK(tiu_zip_open(NULL, 0, &z) == TIU_E_USAGE);
+    CHECK(ti_zip_open(NULL, 0, &z) == TI_E_USAGE);
     CHECK(closed(&z));
-    tiu_zip_close(&z);
+    ti_zip_close(&z);
 
     MUST_FAIL("", 0, "empty file");
-    printf("      empty: %s\n", tiu_error_str());
+    printf("      empty: %s\n", ti_error_str());
 
     MUST_FAIL(prg, sizeof prg, "PRG\\0 stub");
-    printf("      PRG\\0: %s\n", tiu_error_str());
+    printf("      PRG\\0: %s\n", ti_error_str());
 
     memset(zeros, 0, sizeof zeros);
     MUST_FAIL(zeros, sizeof zeros, "512 zero bytes");
@@ -432,13 +432,13 @@ static void test_not_a_document(void) {
     memcpy(trailer_only, "TIPD", 4);
     memset(trailer_only + 4, 0, sizeof trailer_only - 4);
     MUST_FAIL(trailer_only, sizeof trailer_only, "TIPD with no directory");
-    printf("      empty directory: %s\n", tiu_error_str());
-    CHECK(strstr(tiu_error_str(), "central directory") != NULL);
+    printf("      empty directory: %s\n", ti_error_str());
+    CHECK(strstr(ti_error_str(), "central directory") != NULL);
 
     if (load_prg(&file) == 0) {
         MUST_FAIL(file.data, file.len, "Ndless PRG fixture");
-        printf("      Ndless PRG fixture: %s\n", tiu_error_str());
-        tiu_buf_free(&file);
+        printf("      Ndless PRG fixture: %s\n", ti_error_str());
+        ti_buf_free(&file);
     } else {
         printf("      (skipped the Ndless PRG fixture: not found)\n");
     }
@@ -478,8 +478,8 @@ static void test_synthetic_single(void) {
     bopts o;
     uint8_t *img;
     size_t len = 0;
-    tiu_zip z;
-    tiu_buf raw;
+    ti_zip z;
+    ti_buf raw;
 
     item_document(&it);
     memset(&o, 0, sizeof o);
@@ -501,15 +501,15 @@ static void test_synthetic_single(void) {
         CHECK(z.entries[0].data_off == 10 + 26 + 12);
         CHECK(z.entries[0].data_off + z.entries[0].csize + 46 + 12 + 22 == len);
 
-        tiu_buf_init(&raw);
-        CHECK(tiu_zip_raw(&z, &z.entries[0], &raw) == TIU_OK);
+        ti_buf_init(&raw);
+        CHECK(ti_zip_raw(&z, &z.entries[0], &raw) == TI_OK);
         CHECK(raw.len == 8);
         CHECK(memcmp(raw.data, PAYLOAD0, 8) == 0);
-        tiu_buf_free(&raw);
-        tiu_zip_close(&z);
+        ti_buf_free(&raw);
+        ti_zip_close(&z);
         CHECK(closed(&z));
     }
-    tiu_free(img);
+    ti_free(img);
 }
 
 /* The trap: a writer that counted the tag as a standard signature stores every
@@ -526,7 +526,7 @@ static void test_synthetic_shifted_offsets(void) {
         bopts o;
         uint8_t *img;
         size_t len = 0;
-        tiu_zip z;
+        ti_zip z;
 
         memset(&o, 0, sizeof o);
         o.tag = "*TIMLP0900";
@@ -541,9 +541,9 @@ static void test_synthetic_shifted_offsets(void) {
             CHECK(strcmp(z.entries[1].name, "q.py") == 0);
             CHECK(z.entries[1].csize == 9);
             CHECK(z.entries[1].usize == 700);
-            tiu_zip_close(&z);
+            ti_zip_close(&z);
         }
-        tiu_free(img);
+        ti_free(img);
     }
 }
 
@@ -554,7 +554,7 @@ static void test_synthetic_plain_zip(void) {
     bopts o;
     uint8_t *img;
     size_t len = 0;
-    tiu_zip z;
+    ti_zip z;
 
     item_document(&it);
     memset(&o, 0, sizeof o);
@@ -566,9 +566,9 @@ static void test_synthetic_plain_zip(void) {
         CHECK(z.version == 0);
         CHECK(z.count == 1);
         CHECK(z.entries[0].data_off == 4 + 26 + 12);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 
     /* Same bytes with a PK\5\6 trailer: the reader accepts both signatures. */
     o.zip_trailer = true;
@@ -577,9 +577,9 @@ static void test_synthetic_plain_zip(void) {
     if (OPEN_OK(img, len, &z)) {
         CHECK(!z.mangled_first);
         CHECK(z.count == 1);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 }
 
 static void test_synthetic_trailer_variants(void) {
@@ -587,7 +587,7 @@ static void test_synthetic_trailer_variants(void) {
     bopts o;
     uint8_t *img;
     size_t len = 0;
-    tiu_zip z;
+    ti_zip z;
 
     item_document(&it);
 
@@ -600,16 +600,16 @@ static void test_synthetic_trailer_variants(void) {
     if (OPEN_OK(img, len, &z)) {
         CHECK(z.count == 1);
         CHECK(z.version == 0x0900u);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 
     /* A comment length that lies past the end of the file is not a trailer. */
     o.comment_delta = 40;
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "comment running past EOF");
-    tiu_free(img);
+    ti_free(img);
 
     /* A wrong directory offset is recovered from the declared size. */
     memset(&o, 0, sizeof o);
@@ -620,9 +620,9 @@ static void test_synthetic_trailer_variants(void) {
     if (OPEN_OK(img, len, &z)) {
         CHECK(z.count == 1);
         CHECK(z.entries[0].csize == 8);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 
     /* A wrong directory size falls back to the stored offset. */
     o.cd_off_delta = 0;
@@ -631,9 +631,9 @@ static void test_synthetic_trailer_variants(void) {
     if (!img) return;
     if (OPEN_OK(img, len, &z)) {
         CHECK(z.count == 1);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 }
 
 static void test_synthetic_hostile(void) {
@@ -641,7 +641,7 @@ static void test_synthetic_hostile(void) {
     bopts o;
     uint8_t *img;
     size_t len = 0;
-    tiu_zip z;
+    ti_zip z;
     char longname[257];
     char nulseq[4] = { 'a', '\0', 'b', '\0' };
 
@@ -654,7 +654,7 @@ static void test_synthetic_hostile(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "entry count larger than the directory");
-    tiu_free(img);
+    ti_free(img);
 
     /* A payload that claims far more bytes than the file holds. */
     memset(&o, 0, sizeof o);
@@ -663,7 +663,7 @@ static void test_synthetic_hostile(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "payload past the end of the file");
-    tiu_free(img);
+    ti_free(img);
 
     /* A stored offset no local header sits at, nor six bytes either side. */
     o.csize_delta = 0;
@@ -671,7 +671,7 @@ static void test_synthetic_hostile(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "stored offset with no local header");
-    tiu_free(img);
+    ti_free(img);
 
     /* A tag whose version digits are not hex is not a .tns. */
     o.shift = 0;
@@ -679,7 +679,7 @@ static void test_synthetic_hostile(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "*TIMLP with non-hex digits");
-    tiu_free(img);
+    ti_free(img);
 
     /* Independent of case, and read rather than assumed. */
     o.tag = "*TIMLPa1b2";
@@ -688,9 +688,9 @@ static void test_synthetic_hostile(void) {
     if (OPEN_OK(img, len, &z)) {
         CHECK(z.version == 0xA1B2u);
         CHECK(z.mangled_first);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 
     /* Names: empty, NUL inside, and past the 255-byte field. */
     memset(&o, 0, sizeof o);
@@ -701,14 +701,14 @@ static void test_synthetic_hostile(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "empty entry name");
-    tiu_free(img);
+    ti_free(img);
 
     it.name = nulseq;
     it.name_len = 3;
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "NUL inside an entry name");
-    tiu_free(img);
+    ti_free(img);
 
     memset(longname, 'n', 256);
     longname[256] = '\0';
@@ -718,7 +718,7 @@ static void test_synthetic_hostile(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
     MUST_FAIL(img, len, "256-byte entry name");
-    tiu_free(img);
+    ti_free(img);
 }
 
 static void test_synthetic_truncation(void) {
@@ -736,15 +736,15 @@ static void test_synthetic_truncation(void) {
     if (!img) return;
 
     for (cut = 0; cut < len; cut++) {
-        tiu_zip z;
-        int rc = tiu_zip_open(img, cut, &z);
+        ti_zip z;
+        int rc = ti_zip_open(img, cut, &z);
 
-        if (rc == TIU_OK) {
+        if (rc == TI_OK) {
             accepted++;
-            tiu_zip_close(&z);
+            ti_zip_close(&z);
             continue;
         }
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
         if (!closed(&z)) {
             printf("FAIL  %zu-byte prefix left a half-open container\n", cut);
             failures++;
@@ -756,13 +756,13 @@ static void test_synthetic_truncation(void) {
         failures++;
     }
     {
-        tiu_zip z;
+        ti_zip z;
 
-        CHECK(tiu_zip_open(img, len, &z) == TIU_OK);
+        CHECK(ti_zip_open(img, len, &z) == TI_OK);
         CHECK(z.count == 2);
-        tiu_zip_close(&z);
+        ti_zip_close(&z);
     }
-    tiu_free(img);
+    ti_free(img);
 }
 
 /* ---- API misuse --------------------------------------------------------- */
@@ -772,9 +772,9 @@ static void test_api_misuse(void) {
     bopts o;
     uint8_t *img;
     size_t len = 0;
-    tiu_zip z, other;
-    tiu_zip_entry foreign;
-    tiu_buf buf;
+    ti_zip z, other;
+    ti_zip_entry foreign;
+    ti_buf buf;
 
     item_document(&it);
     memset(&o, 0, sizeof o);
@@ -782,43 +782,43 @@ static void test_api_misuse(void) {
     img = build(&it, 1, &o, &len);
     if (!img) return;
 
-    CHECK(tiu_zip_open(img, len, NULL) == TIU_E_USAGE);
-    CHECK(tiu_zip_index(NULL, "Document.xml") == -1);
-    CHECK(tiu_zip_find(NULL, "Document.xml") == NULL);
-    tiu_zip_close(NULL);
+    CHECK(ti_zip_open(img, len, NULL) == TI_E_USAGE);
+    CHECK(ti_zip_index(NULL, "Document.xml") == -1);
+    CHECK(ti_zip_find(NULL, "Document.xml") == NULL);
+    ti_zip_close(NULL);
 
     memset(&z, 0, sizeof z);
-    CHECK(tiu_zip_index(&z, "Document.xml") == -1);
-    CHECK(tiu_zip_find(&z, "Document.xml") == NULL);
-    CHECK(tiu_zip_index(&z, NULL) == -1);
-    CHECK(tiu_zip_find(&z, NULL) == NULL);
+    CHECK(ti_zip_index(&z, "Document.xml") == -1);
+    CHECK(ti_zip_find(&z, "Document.xml") == NULL);
+    CHECK(ti_zip_index(&z, NULL) == -1);
+    CHECK(ti_zip_find(&z, NULL) == NULL);
 
     if (OPEN_OK(img, len, &z)) {
-        tiu_buf_init(&buf);
-        CHECK(tiu_zip_index(&z, NULL) == -1);
+        ti_buf_init(&buf);
+        CHECK(ti_zip_index(&z, NULL) == -1);
 
         memset(&foreign, 0, sizeof foreign);
         memset(&other, 0, sizeof other);
-        CHECK(tiu_zip_raw(&z, &foreign, &buf) == TIU_E_USAGE);
-        CHECK(tiu_zip_raw(&z, NULL, &buf) == TIU_E_USAGE);
-        CHECK(tiu_zip_raw(&z, &z.entries[0], NULL) == TIU_E_USAGE);
-        CHECK(tiu_zip_raw(NULL, &z.entries[0], &buf) == TIU_E_USAGE);
-        CHECK(tiu_zip_raw(&other, &z.entries[0], &buf) == TIU_E_USAGE);
+        CHECK(ti_zip_raw(&z, &foreign, &buf) == TI_E_USAGE);
+        CHECK(ti_zip_raw(&z, NULL, &buf) == TI_E_USAGE);
+        CHECK(ti_zip_raw(&z, &z.entries[0], NULL) == TI_E_USAGE);
+        CHECK(ti_zip_raw(NULL, &z.entries[0], &buf) == TI_E_USAGE);
+        CHECK(ti_zip_raw(&other, &z.entries[0], &buf) == TI_E_USAGE);
 
         /* A pointer past the end of the entry array is not an entry. */
-        CHECK(tiu_zip_raw(&z, &z.entries[1], &buf) == TIU_E_USAGE);
-        tiu_buf_free(&buf);
+        CHECK(ti_zip_raw(&z, &z.entries[1], &buf) == TI_E_USAGE);
+        ti_buf_free(&buf);
 
         {
-            tiu_zip_entry *saved = z.entries;
+            ti_zip_entry *saved = z.entries;
 
-            tiu_zip_close(&z);
-            tiu_buf_init(&buf);
-            CHECK(tiu_zip_raw(&z, saved, &buf) == TIU_E_USAGE);
-            tiu_buf_free(&buf);
+            ti_zip_close(&z);
+            ti_buf_init(&buf);
+            CHECK(ti_zip_raw(&z, saved, &buf) == TI_E_USAGE);
+            ti_buf_free(&buf);
         }
     }
-    tiu_free(img);
+    ti_free(img);
 }
 
 int main(void) {

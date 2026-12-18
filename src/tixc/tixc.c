@@ -120,28 +120,28 @@ typedef struct {
 /* Buffer writer that remembers the first failure, so the parsers can stay
    linear instead of checking every single byte. */
 typedef struct {
-    tiu_buf *b;
+    ti_buf *b;
     int rc;
     size_t cap; /* 0 means unbounded; else hard output ceiling */
 } tixc_out;
 
 static int tixc_error(const char *fmt, ...) {
-    char msg[TIU_ERRMSG];
+    char msg[TI_ERRMSG];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
-    tiu_error_set(TIU_E_FORMAT, "%s", msg);
-    return TIU_E_FORMAT;
+    ti_error_set(TI_E_FORMAT, "%s", msg);
+    return TI_E_FORMAT;
 }
 
 static void out_raw(tixc_out *o, const void *p, size_t n) {
-    if (o->rc != TIU_OK) return;
+    if (o->rc != TI_OK) return;
     if (o->cap && o->b->len + n > o->cap) {
         o->rc = tixc_error("tixc: expansion exceeds the %zu byte ceiling", o->cap);
         return;
     }
-    o->rc = tiu_buf_append(o->b, p, n);
+    o->rc = ti_buf_append(o->b, p, n);
 }
 
 static void out_lit(tixc_out *o, const char *s) { out_raw(o, s, strlen(s)); }
@@ -191,7 +191,7 @@ static void text_reset(tixc_text *t) {
     t->hold2 = 0;
 }
 
-/* One byte of the packed text layer.  Returns TIU_E_FORMAT on a byte the format
+/* One byte of the packed text layer.  Returns TI_E_FORMAT on a byte the format
    does not define. */
 static int text_byte(tixc_text *t, uint8_t b, tixc_out *o) {
     switch (t->state) {
@@ -201,28 +201,28 @@ static int text_byte(tixc_text *t, uint8_t b, tixc_out *o) {
         if (b <= 0x07) { /* 2-byte UTF-8, high byte first */
             t->hold = b;
             t->state = TIXC_TX_UTF2;
-            return TIU_OK;
+            return TI_OK;
         }
         if (b == 0x08) { /* 4-byte UTF-8, three payload bytes */
             t->state = TIXC_TX_UTF4_HIGH;
-            return TIU_OK;
+            return TI_OK;
         }
         if (b >= 0x80 && b <= 0x8F) { /* run of 3-byte UTF-8 characters */
             t->left = (unsigned)(b & 0x0F) + 1;
             t->state = TIXC_TX_UTF3_HIGH;
-            return TIU_OK;
+            return TI_OK;
         }
         if (b >= 0xA0 && b <= 0xAF) {
             unsigned i = b & 0x0F;
-            if (i == 15) { t->state = TIXC_TX_ETA_EXT; return TIU_OK; }
-            if (i == 10) { t->state = TIXC_TX_PLAIN; return TIU_OK; }
+            if (i == 15) { t->state = TIXC_TX_ETA_EXT; return TI_OK; }
+            if (i == 10) { t->state = TIXC_TX_PLAIN; return TI_OK; }
             t->state = TIXC_TX_ETA_PAIR;
             return (out_u8(o, (unsigned char)tixc_eta[i]), o->rc);
         }
         if (b >= 0xF0) {
             unsigned i = b & 0x0F;
-            if (i == 10) { t->state = TIXC_TX_DIGIT_EXT; return TIU_OK; }
-            if (i == 15) { t->state = TIXC_TX_PLAIN; return TIU_OK; }
+            if (i == 10) { t->state = TIXC_TX_DIGIT_EXT; return TI_OK; }
+            if (i == 15) { t->state = TIXC_TX_PLAIN; return TI_OK; }
             t->state = TIXC_TX_DIGIT_PAIR;
             out_digit(o, tixc_digit[i]);
             return o->rc;
@@ -233,7 +233,7 @@ static int text_byte(tixc_text *t, uint8_t b, tixc_out *o) {
         char hi = tixc_eta[b >> 4];
         char lo;
         if (hi == 'F') return (out_u8(o, (unsigned char)tixc_eta[(b & 0x0F) + 16]), o->rc);
-        if (hi == 'A') { t->state = TIXC_TX_PLAIN; return TIU_OK; }
+        if (hi == 'A') { t->state = TIXC_TX_PLAIN; return TI_OK; }
         out_u8(o, (unsigned char)hi);
         lo = tixc_eta[b & 0x0F];
         if (lo == 'F') { t->state = TIXC_TX_ETA_EXT; return o->rc; }
@@ -257,7 +257,7 @@ static int text_byte(tixc_text *t, uint8_t b, tixc_out *o) {
         char hi = tixc_digit[b >> 4];
         char lo;
         if (hi == 'A') { out_digit(o, tixc_digit[(b & 0x0F) + 16]); return o->rc; }
-        if (hi == 'F') { t->state = TIXC_TX_PLAIN; return TIU_OK; }
+        if (hi == 'F') { t->state = TIXC_TX_PLAIN; return TI_OK; }
         out_digit(o, hi);
         lo = tixc_digit[b & 0x0F];
         if (lo == 'A') { t->state = TIXC_TX_DIGIT_EXT; return o->rc; }
@@ -289,7 +289,7 @@ static int text_byte(tixc_text *t, uint8_t b, tixc_out *o) {
     case TIXC_TX_UTF3_HIGH:
         t->hold = b;
         t->state = TIXC_TX_UTF3_LOW;
-        return TIU_OK;
+        return TI_OK;
 
     case TIXC_TX_UTF3_LOW: {
         unsigned cp = (t->hold << 8) | b;
@@ -310,12 +310,12 @@ static int text_byte(tixc_text *t, uint8_t b, tixc_out *o) {
     case TIXC_TX_UTF4_HIGH:
         t->hold = b;
         t->state = TIXC_TX_UTF4_MID;
-        return TIU_OK;
+        return TI_OK;
 
     case TIXC_TX_UTF4_MID:
         t->hold2 = b;
         t->state = TIXC_TX_UTF4_LOW;
-        return TIU_OK;
+        return TI_OK;
 
     case TIXC_TX_UTF4_LOW: {
         unsigned cp = (t->hold << 16) | (t->hold2 << 8) | b;
@@ -350,7 +350,7 @@ static int push_tag(tixc_frame *stack, size_t *depth, unsigned *next_id,
     stack[*depth].len = len;
     stack[*depth].id = (*next_id)++;
     (*depth)++;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* "TIXC" <digits> "-" <version> "?>" -- returning the offset of the version and
@@ -376,32 +376,32 @@ static int parse_header(const uint8_t *d, size_t n, size_t *body, size_t *ver_at
     if (*ver_len == 0 || *ver_len > 15)
         return tixc_error("tixc: XML version in the TIXC header is empty or too long");
     *body = pos + 2;
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
+int ti_tixc_decode(const void *in, size_t n, ti_buf *out) {
     const uint8_t *d = (const uint8_t *)in;
     tixc_name tags[TIXC_DICT_MAX];
     tixc_name attrs[TIXC_DICT_MAX];
     tixc_frame stack[TIXC_MAX_DEPTH];
     tixc_text tx;
     tixc_out o;
-    tiu_buf x;
+    ti_buf x;
     size_t ntags = 0, nattrs = 0, nframes = 0;
     size_t pos = 0, ver_at = 0, ver_len = 0, tok = 0, name_len = 0, cd = 0;
     int tok_space = 1; /* the attribute token so far is padding only */
     const char *name = NULL;
     unsigned next_id = 0;
     int rooted = 0;
-    int st = TIXC_ST_NAME, rc = TIU_OK;
+    int st = TIXC_ST_NAME, rc = TI_OK;
 
     if (!in || !out) {
-        tiu_error_set(TIU_E_USAGE, "tixc: no input or output buffer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "tixc: no input or output buffer");
+        return TI_E_USAGE;
     }
-    tiu_buf_init(&x);
+    ti_buf_init(&x);
     o.b = &x;
-    o.rc = TIU_OK;
+    o.rc = TI_OK;
     /* A 2-byte dictionary reference re-emits a name of the input's choosing,
        so expansion is not linear in a hostile stream. 16x plus slack is far
        above any real document and still bounds a bomb. */
@@ -409,7 +409,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
     text_reset(&tx);
 
     rc = parse_header(d, n, &pos, &ver_at, &ver_len);
-    if (rc != TIU_OK) goto done;
+    if (rc != TI_OK) goto done;
     out_lit(&o, "<?xml version=\"");
     out_raw(&o, d + ver_at, ver_len);
     out_lit(&o, "\" encoding=\"UTF-8\" ?>");
@@ -430,7 +430,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
         case TIXC_ST_BODY:
             if (tx.state != TIXC_TX_PLAIN) {
                 rc = text_byte(&tx, b, &o);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 pos++;
             } else if (b == '<') {
                 out_u8(&o, '<');
@@ -444,7 +444,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                 st = TIXC_ST_CLOSEREF;
             } else {
                 rc = text_byte(&tx, b, &o);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 pos++;
             }
             break;
@@ -502,7 +502,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                 out_u8(&o, '>');
                 pos++;
                 rc = push_tag(stack, &nframes, &next_id, name, name_len);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 text_reset(&tx);
                 st = TIXC_ST_BODY;
             } else if (b == 0x2F) {
@@ -513,7 +513,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                 out_u8(&o, '>');
                 pos++;
                 rc = push_tag(stack, &nframes, &next_id, name, name_len);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 st = TIXC_ST_CLOSEREF;
             } else {
                 out_u8(&o, ' ');
@@ -546,7 +546,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                     out_u8(&o, '>');
                     pos++;
                     rc = push_tag(stack, &nframes, &next_id, name, name_len);
-                    if (rc != TIU_OK) goto done;
+                    if (rc != TI_OK) goto done;
                     text_reset(&tx);
                     st = TIXC_ST_BODY;
                 }
@@ -591,7 +591,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                 st = TIXC_ST_AFTER_VAL;
             } else {
                 rc = text_byte(&tx, b, &o);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 pos++;
             }
             break;
@@ -601,7 +601,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                 out_u8(&o, '>');
                 pos++;
                 rc = push_tag(stack, &nframes, &next_id, name, name_len);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 text_reset(&tx);
                 st = TIXC_ST_BODY;
             } else if (b == '/') {
@@ -688,7 +688,7 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
                 /* the '>' is implied, this byte is the first of the content */
                 out_u8(&o, '>');
                 rc = push_tag(stack, &nframes, &next_id, name, name_len);
-                if (rc != TIU_OK) goto done;
+                if (rc != TI_OK) goto done;
                 text_reset(&tx);
                 st = TIXC_ST_BODY;
             }
@@ -774,8 +774,8 @@ int tiu_tixc_decode(const void *in, size_t n, tiu_buf *out) {
     }
 
 done:
-    if (rc == TIU_OK && o.rc != TIU_OK) rc = o.rc;
-    if (rc == TIU_OK) {
+    if (rc == TI_OK && o.rc != TI_OK) rc = o.rc;
+    if (rc == TI_OK) {
         if (st != TIXC_ST_BODY || tx.state != TIXC_TX_PLAIN)
             rc = tixc_error("tixc: TIXC stream ends in the middle of a token");
         else if (nframes != 0)
@@ -783,8 +783,8 @@ done:
         else if (!rooted)
             rc = tixc_error("tixc: token body has no root element");
     }
-    if (rc == TIU_OK) rc = tiu_buf_append(out, x.data, x.len);
-    tiu_buf_free(&x);
+    if (rc == TI_OK) rc = ti_buf_append(out, x.data, x.len);
+    ti_buf_free(&x);
     return rc;
 }
 
@@ -885,33 +885,33 @@ static int parse_decl(const uint8_t *s, size_t n, size_t *body, size_t *ver_at, 
         return tixc_error("tixc: XML declaration must read <?xml version=\"...\" "
                           "encoding=\"UTF-8\" ?>");
     *body = pos + sizeof decl_close - 1;
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_tixc_encode(const void *xml, size_t n, tiu_buf *out) {
+int ti_tixc_encode(const void *xml, size_t n, ti_buf *out) {
     const uint8_t *s = (const uint8_t *)xml;
     tixc_frame stack[TIXC_MAX_DEPTH];
     tixc_out o;
-    tiu_buf x;
+    ti_buf x;
     size_t pos = 0, depth = 0, ver_at = 0, ver_len = 0;
     unsigned next_id = 0;
     int rooted = 0;
-    int rc = TIU_OK;
+    int rc = TI_OK;
 
     if (!xml || !out) {
-        tiu_error_set(TIU_E_USAGE, "tixc: no input or output buffer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "tixc: no input or output buffer");
+        return TI_E_USAGE;
     }
-    tiu_buf_init(&x);
+    ti_buf_init(&x);
     o.b = &x;
-    o.rc = TIU_OK;
+    o.rc = TI_OK;
     /* A 2-byte dictionary reference re-emits a name of the input's choosing,
        so expansion is not linear in a hostile stream. 16x plus slack is far
        above any real document and still bounds a bomb. */
     o.cap = n > (SIZE_MAX - 65536) / 16 ? 0 : 16 * n + 65536;
 
     rc = parse_decl(s, n, &pos, &ver_at, &ver_len);
-    if (rc != TIU_OK) goto done;
+    if (rc != TI_OK) goto done;
     /* The reader picks the token body up at the root element, so text before
        the root has no representation in the stream. */
     if (pos >= n || s[pos] != '<') {
@@ -927,7 +927,7 @@ int tiu_tixc_encode(const void *xml, size_t n, tiu_buf *out) {
             size_t end = pos;
             while (end < n && s[end] != '<') end++;
             rc = enc_text(&o, s + pos, end - pos);
-            if (rc != TIU_OK) goto done;
+            if (rc != TI_OK) goto done;
             pos = end;
             continue;
         }
@@ -1029,7 +1029,7 @@ int tiu_tixc_encode(const void *xml, size_t n, tiu_buf *out) {
                     out_u8(&o, '>');
                     pos++;
                     rc = push_tag(stack, &depth, &next_id, (const char *)s + nstart, nlen);
-                    if (rc != TIU_OK) goto done;
+                    if (rc != TI_OK) goto done;
                     break;
                 }
                 if (s[pos] == '/') {
@@ -1080,7 +1080,7 @@ int tiu_tixc_encode(const void *xml, size_t n, tiu_buf *out) {
                         goto done;
                     }
                     rc = enc_text(&o, s + v_start, pos - v_start);
-                    if (rc != TIU_OK) goto done;
+                    if (rc != TI_OK) goto done;
                 }
                 out_u8(&o, '"');
                 pos++;
@@ -1092,8 +1092,8 @@ int tiu_tixc_encode(const void *xml, size_t n, tiu_buf *out) {
     else if (!rooted) rc = tixc_error("tixc: XML has no root element");
 
 done:
-    if (rc == TIU_OK && o.rc != TIU_OK) rc = o.rc;
-    if (rc == TIU_OK) rc = tiu_buf_append(out, x.data, x.len);
-    tiu_buf_free(&x);
+    if (rc == TI_OK && o.rc != TI_OK) rc = o.rc;
+    if (rc == TI_OK) rc = ti_buf_append(out, x.data, x.len);
+    ti_buf_free(&x);
     return rc;
 }

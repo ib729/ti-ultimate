@@ -12,49 +12,49 @@
    truncation the caller must hear about, not a silently shorter path. */
 static int snprintf_fits(int n, size_t cap) {
     if (n < 0 || (size_t)n >= cap) {
-        tiu_error_set(TIU_E_IO, "path too long");
+        ti_error_set(TI_E_IO, "path too long");
         return 0;
     }
     return 1;
 }
 
-int tiu_path_join(char *dst, size_t cap, const char *a, const char *b) {
+int ti_path_join(char *dst, size_t cap, const char *a, const char *b) {
     size_t la;
     int n;
     if (!dst || !cap) {
-        tiu_error_set(TIU_E_USAGE, "path_join: no destination buffer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "path_join: no destination buffer");
+        return TI_E_USAGE;
     }
     if (!a || !*a) {
         n = snprintf(dst, cap, "%s", b ? b : "");
-        return snprintf_fits(n, cap) ? TIU_OK : TIU_E_IO;
+        return snprintf_fits(n, cap) ? TI_OK : TI_E_IO;
     }
     la = strlen(a);
     if (!b || !*b) {
         n = snprintf(dst, cap, "%s", a);
-        return snprintf_fits(n, cap) ? TIU_OK : TIU_E_IO;
+        return snprintf_fits(n, cap) ? TI_OK : TI_E_IO;
     }
     if (a[la - 1] == '/') n = snprintf(dst, cap, "%s%s", a, b);
     else n = snprintf(dst, cap, "%s/%s", a, b);
-    return snprintf_fits(n, cap) ? TIU_OK : TIU_E_IO;
+    return snprintf_fits(n, cap) ? TI_OK : TI_E_IO;
 }
 
-int tiu_path_dirname(char *dst, size_t cap, const char *path) {
+int ti_path_dirname(char *dst, size_t cap, const char *path) {
     const char *s;
     size_t n;
     int w;
     if (!dst || !cap) {
-        tiu_error_set(TIU_E_USAGE, "path_dirname: no destination buffer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "path_dirname: no destination buffer");
+        return TI_E_USAGE;
     }
     s = path ? strrchr(path, '/') : NULL;
     if (!s) {
         w = snprintf(dst, cap, ".");
-        return snprintf_fits(w, cap) ? TIU_OK : TIU_E_IO;
+        return snprintf_fits(w, cap) ? TI_OK : TI_E_IO;
     }
     if (s == path) {
         w = snprintf(dst, cap, "/");
-        return snprintf_fits(w, cap) ? TIU_OK : TIU_E_IO;
+        return snprintf_fits(w, cap) ? TI_OK : TI_E_IO;
     }
     n = (size_t)(s - path);
     if (n >= cap) {
@@ -62,73 +62,73 @@ int tiu_path_dirname(char *dst, size_t cap, const char *path) {
            callers in the tree ignore the return value and use it anyway. */
         memcpy(dst, path, cap - 1);
         dst[cap - 1] = '\0';
-        tiu_error_set(TIU_E_IO, "path too long");
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "path too long");
+        return TI_E_IO;
     }
     memcpy(dst, path, n);
     dst[n] = '\0';
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_path_mkdirs(const char *path) {
+int ti_path_mkdirs(const char *path) {
     char tmp[4096];
     size_t i, n;
     struct stat st;
     if (!path || !*path) {
-        tiu_error_set(TIU_E_USAGE, "empty directory path");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "empty directory path");
+        return TI_E_USAGE;
     }
     n = strlen(path);
-    if (n >= sizeof tmp) { tiu_error_set(TIU_E_IO, "path too long"); return TIU_E_IO; }
+    if (n >= sizeof tmp) { ti_error_set(TI_E_IO, "path too long"); return TI_E_IO; }
     memcpy(tmp, path, n + 1);
     for (i = 1; i < n; i++) {
         if (tmp[i] != '/') continue;
         tmp[i] = '\0';
         if (mkdir(tmp, 0777) != 0 && stat(tmp, &st) != 0) {
             tmp[i] = '/';
-            tiu_error_set(TIU_E_IO, "cannot create directory %s", tmp);
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "cannot create directory %s", tmp);
+            return TI_E_IO;
         }
         tmp[i] = '/';
     }
     if (mkdir(tmp, 0777) != 0) {
         if (stat(tmp, &st) != 0 || !S_ISDIR(st.st_mode)) {
-            tiu_error_set(TIU_E_IO, "cannot create directory %s", tmp);
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "cannot create directory %s", tmp);
+            return TI_E_IO;
         }
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_write_atomic(const char *path, const void *data, size_t n) {
+int ti_write_atomic(const char *path, const void *data, size_t n) {
     char tmp[4096];
     struct stat st;
     FILE *f;
     int fd, len, rc;
     if (!path) {
-        tiu_error_set(TIU_E_USAGE, "write_atomic: null path");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "write_atomic: null path");
+        return TI_E_USAGE;
     }
     if (!strcmp(path, "-")) {
         if (n && fwrite(data, 1, n, stdout) != n) {
-            tiu_error_set(TIU_E_IO, "write error");
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "write error");
+            return TI_E_IO;
         }
-        return TIU_OK;
+        return TI_OK;
     }
     len = snprintf(tmp, sizeof tmp, "%s.ti-tmp-XXXXXX", path);
     if (len < 0 || (size_t)len >= sizeof tmp) {
-        tiu_error_set(TIU_E_IO, "path too long");
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "path too long");
+        return TI_E_IO;
     }
     fd = mkstemp(tmp);
-    if (fd < 0) { tiu_error_set(TIU_E_IO, "cannot create %s", tmp); return TIU_E_IO; }
+    if (fd < 0) { ti_error_set(TI_E_IO, "cannot create %s", tmp); return TI_E_IO; }
     f = fdopen(fd, "wb");
     if (!f) {
         close(fd);
         unlink(tmp);
-        tiu_error_set(TIU_E_IO, "cannot open %s", tmp);
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "cannot open %s", tmp);
+        return TI_E_IO;
     }
     /* mkstemp opens 0600. An overwrite keeps the mode the destination already
        had, so a rewritten .tns is not suddenly private to its owner; a new
@@ -141,29 +141,29 @@ int tiu_write_atomic(const char *path, const void *data, size_t n) {
         (void)fchmod(fileno(f), 0666 & ~mask);
     }
     if (n && fwrite(data, 1, n, f) != n) {
-        tiu_error_set(TIU_E_IO, "write error on %s", path);
+        ti_error_set(TI_E_IO, "write error on %s", path);
         goto fail;
     }
-    if (fflush(f) != 0) { tiu_error_set(TIU_E_IO, "write error on %s", path); goto fail; }
+    if (fflush(f) != 0) { ti_error_set(TI_E_IO, "write error on %s", path); goto fail; }
     if (fsync(fileno(f)) != 0 && errno != EINVAL) {
-        tiu_error_set(TIU_E_IO, "sync failed on %s", path);
+        ti_error_set(TI_E_IO, "sync failed on %s", path);
         goto fail;
     }
     if (fclose(f) != 0) {
         unlink(tmp);
-        tiu_error_set(TIU_E_IO, "close failed on %s", path);
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "close failed on %s", path);
+        return TI_E_IO;
     }
     rc = rename(tmp, path);
     if (rc != 0) {
         unlink(tmp);
-        tiu_error_set(TIU_E_IO, "cannot rename temp to %s", path);
-        return TIU_E_IO;
+        ti_error_set(TI_E_IO, "cannot rename temp to %s", path);
+        return TI_E_IO;
     }
-    return TIU_OK;
+    return TI_OK;
 
 fail:
     fclose(f);
     unlink(tmp);
-    return TIU_E_IO;
+    return TI_E_IO;
 }

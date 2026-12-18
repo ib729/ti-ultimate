@@ -49,13 +49,13 @@
 #include <unistd.h>
 
 /* Defined in cmd_info.c; the tns group owns no header in this task. */
-int tiu_tns_cmd_load(const char *path, tiu_buf *raw, tiu_kind *kind, tiu_zip *z, bool *zopen);
+int ti_tns_cmd_load(const char *path, ti_buf *raw, ti_kind *kind, ti_zip *z, bool *zopen);
 
 /* A hostile container may declare any 32-bit compressed size. Refuse the
  * absurd ones instead of trying to allocate them. */
-#define TIU_SETTINGS_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
+#define TI_SETTINGS_MAX_PAYLOAD ((size_t)512 * 1024 * 1024)
 /* Longest setting name printed. Longer names read as their first 64 bytes. */
-#define TIU_SETTINGS_NAME_CAP 64
+#define TI_SETTINGS_NAME_CAP 64
 
 /* The four bytes XML allows between and around markup. */
 static bool is_space(unsigned char c) {
@@ -140,7 +140,7 @@ static int find_settings(const unsigned char *p, size_t len, size_t from, settin
         if (s->self_closed) {
             s->end_at = s->body_at;
             s->close_at = s->body_at;
-            return TIU_OK;
+            return TI_OK;
         }
         for (j = s->body_at; j + 10 <= len; ) {
             size_t k;
@@ -158,13 +158,13 @@ static int find_settings(const unsigned char *p, size_t len, size_t from, settin
             if (k < len && p[k] == '>') {
                 s->end_at = j;
                 s->close_at = k + 1;
-                return TIU_OK;
+                return TI_OK;
             }
             j++;
         }
-        return TIU_E_FORMAT;                        /* opened, never closed */
+        return TI_E_FORMAT;                        /* opened, never closed */
     }
-    return TIU_E_FORMAT;
+    return TI_E_FORMAT;
 }
 
 /* One direct child element of the block body. */
@@ -290,7 +290,7 @@ static void print_settings(const unsigned char *p, size_t len, const settings_sp
 
         while (va < vb && is_space(p[va])) va++;
         while (vb > va && is_space(p[vb - 1])) vb--;
-        shown = c.name_len < TIU_SETTINGS_NAME_CAP ? c.name_len : TIU_SETTINGS_NAME_CAP;
+        shown = c.name_len < TI_SETTINGS_NAME_CAP ? c.name_len : TI_SETTINGS_NAME_CAP;
         fwrite(p + c.name_at, 1, shown, stdout);
         fputs(" = ", stdout);
         fwrite(p + va, 1, vb - va, stdout);
@@ -306,58 +306,58 @@ typedef struct {
 
 /* xml <- xml[0..cut_from) + ins + xml[cut_to..len), as one buffer swap, so a
  * failed append leaves the caller's bytes alone. */
-static int splice(tiu_buf *xml, size_t cut_from, size_t cut_to, const tiu_buf *ins) {
-    tiu_buf out;
+static int splice(ti_buf *xml, size_t cut_from, size_t cut_to, const ti_buf *ins) {
+    ti_buf out;
     int rc;
 
-    tiu_buf_init(&out);
-    rc = tiu_buf_append(&out, xml->data, cut_from);
-    if (rc == TIU_OK && ins->len != 0) rc = tiu_buf_append(&out, ins->data, ins->len);
-    if (rc == TIU_OK) rc = tiu_buf_append(&out, xml->data + cut_to, xml->len - cut_to);
-    if (rc != TIU_OK) {
-        tiu_buf_free(&out);
+    ti_buf_init(&out);
+    rc = ti_buf_append(&out, xml->data, cut_from);
+    if (rc == TI_OK && ins->len != 0) rc = ti_buf_append(&out, ins->data, ins->len);
+    if (rc == TI_OK) rc = ti_buf_append(&out, xml->data + cut_to, xml->len - cut_to);
+    if (rc != TI_OK) {
+        ti_buf_free(&out);
         return rc;
     }
-    tiu_buf_free(xml);
+    ti_buf_free(xml);
     *xml = out;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* The self-close of the block makes room for its first child: the tag keeps
  * its bytes minus the "/>", the child follows, and a real close tag ends the
  * block. The '>' is walked back over whitespace to the '/' that closes the tag,
  * so "<settings/>" and "<settings />" both open the same way. */
-static int splice_open_selfclosed(tiu_buf *xml, const settings_span *s, const tiu_buf *ins) {
-    tiu_buf out;
+static int splice_open_selfclosed(ti_buf *xml, const settings_span *s, const ti_buf *ins) {
+    ti_buf out;
     size_t cut = s->body_at - 1;                    /* the '>' of the open tag */
     int rc;
 
     while (cut > s->open_at && is_space(xml->data[cut - 1])) cut--;
     if (cut == 0 || xml->data[cut - 1] != '/') {
-        tiu_error_set(TIU_E_FORMAT, "the <settings> open tag carries no self-close");
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "the <settings> open tag carries no self-close");
+        return TI_E_FORMAT;
     }
     cut--;                                          /* the '/' itself */
 
-    tiu_buf_init(&out);
-    rc = tiu_buf_append(&out, xml->data, cut);
-    if (rc == TIU_OK) rc = tiu_buf_append(&out, ">", 1);
-    if (rc == TIU_OK && ins->len != 0) rc = tiu_buf_append(&out, ins->data, ins->len);
-    if (rc == TIU_OK) rc = tiu_buf_append(&out, "</settings>", 11);
-    if (rc == TIU_OK) rc = tiu_buf_append(&out, xml->data + s->close_at, xml->len - s->close_at);
-    if (rc != TIU_OK) {
-        tiu_buf_free(&out);
+    ti_buf_init(&out);
+    rc = ti_buf_append(&out, xml->data, cut);
+    if (rc == TI_OK) rc = ti_buf_append(&out, ">", 1);
+    if (rc == TI_OK && ins->len != 0) rc = ti_buf_append(&out, ins->data, ins->len);
+    if (rc == TI_OK) rc = ti_buf_append(&out, "</settings>", 11);
+    if (rc == TI_OK) rc = ti_buf_append(&out, xml->data + s->close_at, xml->len - s->close_at);
+    if (rc != TI_OK) {
+        ti_buf_free(&out);
         return rc;
     }
-    tiu_buf_free(xml);
+    ti_buf_free(xml);
     *xml = out;
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* The value's bytes as element text: the four that would end the element or
  * open a reference become references. Every other byte, tabs and newlines
  * included, is written as it came. */
-static int append_text(tiu_buf *out, const char *s) {
+static int append_text(ti_buf *out, const char *s) {
     size_t i;
 
     for (i = 0; s[i] != '\0'; i++) {
@@ -371,17 +371,17 @@ static int append_text(tiu_buf *out, const char *s) {
         case '"': ref = "&quot;"; break;
         default: break;
         }
-        rc = ref != NULL ? tiu_buf_append(out, ref, strlen(ref))
-                         : tiu_buf_append(out, s + i, 1);
-        if (rc != TIU_OK) return rc;
+        rc = ref != NULL ? ti_buf_append(out, ref, strlen(ref))
+                         : ti_buf_append(out, s + i, 1);
+        if (rc != TI_OK) return rc;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Apply every --set in order. The block is found again after each splice, so
  * earlier edits shift nothing for later ones and a key named twice on one
  * command line applies twice. */
-static int apply_sets(const char *file, tiu_buf *xml, const setting_set *sets, size_t nsets) {
+static int apply_sets(const char *file, ti_buf *xml, const setting_set *sets, size_t nsets) {
     size_t k;
 
     for (k = 0; k < nsets; k++) {
@@ -390,22 +390,22 @@ static int apply_sets(const char *file, tiu_buf *xml, const setting_set *sets, s
         settings_span s;
         child_span c;
         child_scan scan;
-        tiu_buf elem;
+        ti_buf elem;
         int rc;
 
         rc = find_settings(xml->data, xml->len, 0, &s);
-        if (rc != TIU_OK) {
+        if (rc != TI_OK) {
             /* Unreachable while every splice keeps the block; said anyway so a
                failure here cannot print as a bare "ti:". */
-            tiu_error_set(TIU_E_FORMAT, "%s: Document.xml has no <settings> block", file);
+            ti_error_set(TI_E_FORMAT, "%s: Document.xml has no <settings> block", file);
             return rc;
         }
-        tiu_buf_init(&elem);
-        rc = tiu_buf_appendf(&elem, "<%s>", key);
-        if (rc == TIU_OK) rc = append_text(&elem, sets[k].value);
-        if (rc == TIU_OK) rc = tiu_buf_appendf(&elem, "</%s>", key);
-        if (rc != TIU_OK) {
-            tiu_buf_free(&elem);
+        ti_buf_init(&elem);
+        rc = ti_buf_appendf(&elem, "<%s>", key);
+        if (rc == TI_OK) rc = append_text(&elem, sets[k].value);
+        if (rc == TI_OK) rc = ti_buf_appendf(&elem, "</%s>", key);
+        if (rc != TI_OK) {
+            ti_buf_free(&elem);
             return rc;
         }
         scan = CHILD_NONE;
@@ -418,10 +418,10 @@ static int apply_sets(const char *file, tiu_buf *xml, const setting_set *sets, s
             }
         }
         if (scan == CHILD_BROKEN) {
-            tiu_error_set(TIU_E_FORMAT, "%s: Document.xml: markup in the <settings> block "
+            ti_error_set(TI_E_FORMAT, "%s: Document.xml: markup in the <settings> block "
                           "never closes", file);
-            tiu_buf_free(&elem);
-            return TIU_E_FORMAT;
+            ti_buf_free(&elem);
+            return TI_E_FORMAT;
         }
         if (scan == CHILD_FOUND) {
             /* The element is replaced whole, attributes included. */
@@ -431,15 +431,15 @@ static int apply_sets(const char *file, tiu_buf *xml, const setting_set *sets, s
         } else {
             rc = splice(xml, s.end_at, s.end_at, &elem);
         }
-        tiu_buf_free(&elem);
-        if (rc != TIU_OK) return rc;
+        ti_buf_free(&elem);
+        if (rc != TI_OK) return rc;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Inflate cap when the header leaves uncompressed_size at zero. A deflate
    stream cannot expand more than 1032 times. */
-static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
+static size_t plain_limit(const ti_zip_entry *e, size_t stored) {
     if (e->usize) return (size_t)e->usize;
     if (stored > ((size_t)-1 - 65536) / 1032) return (size_t)-1;
     return stored * 1032 + 65536;
@@ -452,68 +452,68 @@ static size_t plain_limit(const tiu_zip_entry *e, size_t stored) {
  * encode: the stream is on the wire. The seed and key material are the ones
  * read from the file, so a write that changes no value reproduces the stored
  * bytes exactly. */
-static int patch_to_payload(const tiu_zip_entry *e, const tiu_buf *stored, const tiu_buf *plain,
-                            tiu_buf *out) {
-    tiu_buf tok, back;
+static int patch_to_payload(const ti_zip_entry *e, const ti_buf *stored, const ti_buf *plain,
+                            ti_buf *out) {
+    ti_buf tok, back;
     int rc;
 
-    tiu_buf_init(&tok);
-    tiu_buf_init(&back);
-    rc = tiu_tixc_encode(plain->data, plain->len, &tok);
-    if (rc == TIU_OK) {
-        rc = tiu_tixc_decode(tok.data, tok.len, &back);
-        if (rc == TIU_OK && (back.len != plain->len
+    ti_buf_init(&tok);
+    ti_buf_init(&back);
+    rc = ti_tixc_encode(plain->data, plain->len, &tok);
+    if (rc == TI_OK) {
+        rc = ti_tixc_decode(tok.data, tok.len, &back);
+        if (rc == TI_OK && (back.len != plain->len
                              || memcmp(back.data, plain->data, back.len) != 0)) {
-            tiu_error_set(TIU_E_FORMAT, "the edited document does not survive the "
+            ti_error_set(TI_E_FORMAT, "the edited document does not survive the "
                           "TIXC stream unchanged");
-            rc = TIU_E_FORMAT;
+            rc = TI_E_FORMAT;
         }
     }
-    if (rc == TIU_OK) {
+    if (rc == TI_OK) {
         switch (e->method) {
         case 13: {
-            tiu_m13_header h;
+            ti_m13_header h;
 
-            rc = tiu_m13_parse(stored->data, stored->len, &h);
-            if (rc == TIU_OK) rc = tiu_m13_encode(tok.data, tok.len, &h, out);
+            rc = ti_m13_parse(stored->data, stored->len, &h);
+            if (rc == TI_OK) rc = ti_m13_encode(tok.data, tok.len, &h, out);
             break;
         }
         case 8:
-            rc = tiu_deflate(plain->data, plain->len, 9, out);
+            rc = ti_deflate(plain->data, plain->len, 9, out);
             break;
         case 0:
-            rc = tiu_buf_append(out, plain->data, plain->len);
+            rc = ti_buf_append(out, plain->data, plain->len);
             break;
         default:
-            /* tiu_tns_decode_entry refused the method before any of this ran. */
-            tiu_error_set(TIU_E_FORMAT, "entry %s: compression method %u is not encodable",
+            /* ti_tns_decode_entry refused the method before any of this ran. */
+            ti_error_set(TI_E_FORMAT, "entry %s: compression method %u is not encodable",
                           e->name, (unsigned)e->method);
-            rc = TIU_E_FORMAT;
+            rc = TI_E_FORMAT;
             break;
         }
     }
 
-    tiu_buf_free(&tok);
-    tiu_buf_free(&back);
+    ti_buf_free(&tok);
+    ti_buf_free(&back);
     return rc;
 }
 
 /* The mangled first header and a leading Document.xml are what make the file a
  * TI document rather than a ZIP wearing the extension. */
-static int check_document(const tiu_zip *z) {
+static int check_document(const ti_zip *z) {
     if (!z->mangled_first) {
-        tiu_error_set(TIU_E_FORMAT, "not a .tns document: no *TIMLP first header");
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "not a .tns document: no *TIMLP first header");
+        return TI_E_FORMAT;
     }
     if (z->count == 0) {
-        tiu_error_set(TIU_E_FORMAT, "container holds no entries");
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "container holds no entries");
+        return TI_E_FORMAT;
     }
     if (strcmp(z->entries[0].name, "Document.xml") != 0) {
-        tiu_error_set(TIU_E_FORMAT, "first entry is \"%s\", not Document.xml", z->entries[0].name);
-        return TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "first entry is \"%s\", not Document.xml", z->entries[0].name);
+        return TI_E_FORMAT;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 static void usage(void) {
@@ -533,19 +533,19 @@ static int confirm_rewrite(const char *file, const setting_set *sets, size_t nse
     size_t k;
 
     if (!isatty(STDIN_FILENO)) {
-        tiu_error_set(TIU_E_USAGE, "refusing to rewrite %s without -f "
+        ti_error_set(TI_E_USAGE, "refusing to rewrite %s without -f "
                       "(stdin is not a tty)", file);
-        return TIU_E_USAGE;
+        return TI_E_USAGE;
     }
     fprintf(stderr, "rewrite %s, setting:", file);
     for (k = 0; k < nsets; k++) fprintf(stderr, " %s", sets[k].key);
     fprintf(stderr, " [y/N] ");
     if (fgets(answer, sizeof answer, stdin) == NULL
             || (answer[0] != 'y' && answer[0] != 'Y')) {
-        tiu_error_set(TIU_E_USAGE, "aborted");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "aborted");
+        return TI_E_USAGE;
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* A key becomes an element name and a value its text: a byte that cannot sit
@@ -555,61 +555,61 @@ static int check_pair(const setting_set *s) {
     size_t i;
 
     if (s->key[0] == '\0') {
-        tiu_error_set(TIU_E_USAGE, "--set: the key is empty");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "--set: the key is empty");
+        return TI_E_USAGE;
     }
     if (s->key[0] == '-' || s->key[0] == '?' || s->key[0] == '!'
             || (s->key[0] >= '0' && s->key[0] <= '9')) {
-        tiu_error_set(TIU_E_USAGE, "--set: key \"%s\" cannot start with '%c'", s->key, s->key[0]);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "--set: key \"%s\" cannot start with '%c'", s->key, s->key[0]);
+        return TI_E_USAGE;
     }
     for (i = 0; s->key[i] != '\0'; i++) {
         unsigned char c = (unsigned char)s->key[i];
 
         if (c == '<' || c == '>' || c == '/' || is_space(c)) {
-            tiu_error_set(TIU_E_USAGE, "--set: key \"%s\" cannot carry a '%c'", s->key, c);
-            return TIU_E_USAGE;
+            ti_error_set(TI_E_USAGE, "--set: key \"%s\" cannot carry a '%c'", s->key, c);
+            return TI_E_USAGE;
         }
         if (c == '=' || c == '"' || c == '\'' || c == '&' || c < 0x20) {
-            tiu_error_set(TIU_E_USAGE, "--set: key \"%s\" cannot carry byte 0x%02X", s->key,
+            ti_error_set(TI_E_USAGE, "--set: key \"%s\" cannot carry byte 0x%02X", s->key,
                           (unsigned)c);
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
     }
     if (strchr(s->value, '<') != NULL) {
-        tiu_error_set(TIU_E_USAGE, "--set: the value of \"%s\" cannot carry a '<'", s->key);
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "--set: the value of \"%s\" cannot carry a '<'", s->key);
+        return TI_E_USAGE;
     }
     for (i = 0; s->value[i] != '\0'; i++) {
         unsigned char c = (unsigned char)s->value[i];
 
         if (c < 0x20 && c != '\t' && c != '\r' && c != '\n') {
-            tiu_error_set(TIU_E_USAGE, "--set: the value of \"%s\" cannot carry byte 0x%02X",
+            ti_error_set(TI_E_USAGE, "--set: the value of \"%s\" cannot carry byte 0x%02X",
                           s->key, (unsigned)c);
-            return TIU_E_USAGE;
+            return TI_E_USAGE;
         }
     }
-    return TIU_OK;
+    return TI_OK;
 }
 
-int tiu_cmd_doc_settings(int argc, char **argv) {
+int ti_cmd_doc_settings(int argc, char **argv) {
     const char *file = NULL;
     setting_set *sets = NULL;
     size_t nsets = 0, scap = 0;
-    tiu_buf raw, stored, plain, new_stored, out;
-    tiu_zip z;
-    tiu_kind kind;
+    ti_buf raw, stored, plain, new_stored, out;
+    ti_zip z;
+    ti_kind kind;
     bool zopen = false, opts = true, force = false;
-    tiu_zip_item *items = NULL;
-    tiu_buf *bufs = NULL;
+    ti_zip_item *items = NULL;
+    ti_buf *bufs = NULL;
     size_t k;
     int i, rc, npos = 0;
 
-    tiu_buf_init(&raw);
-    tiu_buf_init(&stored);
-    tiu_buf_init(&plain);
-    tiu_buf_init(&new_stored);
-    tiu_buf_init(&out);
+    ti_buf_init(&raw);
+    ti_buf_init(&stored);
+    ti_buf_init(&plain);
+    ti_buf_init(&new_stored);
+    ti_buf_init(&out);
     memset(&z, 0, sizeof z);
 
     for (i = 0; i < argc; i++) {
@@ -621,17 +621,17 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
         }
         if (opts && !strcmp(a, "--set")) {
             if (i + 2 >= argc) {
-                tiu_error_set(TIU_E_USAGE, "--set needs a KEY and a VALUE");
+                ti_error_set(TI_E_USAGE, "--set needs a KEY and a VALUE");
                 usage();
-                rc = TIU_E_USAGE;
+                rc = TI_E_USAGE;
                 goto done;
             }
             if (nsets == scap) {
                 size_t cap = scap ? scap * 2 : 8;
-                setting_set *grown = tiu_realloc(sets, cap * sizeof *grown);
+                setting_set *grown = ti_realloc(sets, cap * sizeof *grown);
 
                 if (!grown) {
-                    rc = TIU_E_IO;
+                    rc = TI_E_IO;
                     goto done;
                 }
                 sets = grown;
@@ -648,62 +648,62 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
             continue;
         }
         if (opts && a[0] == '-' && a[1] != '\0') {
-            tiu_error_set(TIU_E_USAGE, "unknown option %s", a);
+            ti_error_set(TI_E_USAGE, "unknown option %s", a);
             usage();
-            rc = TIU_E_USAGE;
+            rc = TI_E_USAGE;
             goto done;
         }
         if (npos++) {
-            tiu_error_set(TIU_E_USAGE, "unexpected argument %s", a);
+            ti_error_set(TI_E_USAGE, "unexpected argument %s", a);
             usage();
-            rc = TIU_E_USAGE;
+            rc = TI_E_USAGE;
             goto done;
         }
         file = a;
     }
     if (!file) {
         usage();
-        rc = TIU_E_USAGE;
+        rc = TI_E_USAGE;
         goto done;
     }
     /* A write needs a file on disk to replace; stdin is not one. */
     if (nsets != 0 && strcmp(file, "-") == 0) {
-        tiu_error_set(TIU_E_USAGE, "--set cannot rewrite \"-\": stdin is not a file");
-        rc = TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "--set cannot rewrite \"-\": stdin is not a file");
+        rc = TI_E_USAGE;
         goto done;
     }
     for (k = 0; k < nsets; k++) {
         rc = check_pair(&sets[k]);
-        if (rc != TIU_OK) goto done;
+        if (rc != TI_OK) goto done;
     }
 
-    rc = tiu_tns_cmd_load(file, &raw, &kind, &z, &zopen);
-    if (rc != TIU_OK) goto done;
+    rc = ti_tns_cmd_load(file, &raw, &kind, &z, &zopen);
+    if (rc != TI_OK) goto done;
     if (!zopen) {
-        tiu_error_set(TIU_E_FORMAT, "%s: %s, not a document container", file, tiu_kind_name(kind));
-        rc = TIU_E_FORMAT;
+        ti_error_set(TI_E_FORMAT, "%s: %s, not a document container", file, ti_kind_name(kind));
+        rc = TI_E_FORMAT;
         goto done;
     }
     rc = check_document(&z);
-    if (rc != TIU_OK) goto done;
+    if (rc != TI_OK) goto done;
 
     /* Document.xml is entry 0; every other entry is copied as stored. */
     {
-        const tiu_zip_entry *e = &z.entries[0];
+        const ti_zip_entry *e = &z.entries[0];
 
-        if ((size_t)e->csize > TIU_SETTINGS_MAX_PAYLOAD) {
-            tiu_error_set(TIU_E_FORMAT, "entry \"%s\" declares %lu bytes, refusing", e->name,
+        if ((size_t)e->csize > TI_SETTINGS_MAX_PAYLOAD) {
+            ti_error_set(TI_E_FORMAT, "entry \"%s\" declares %lu bytes, refusing", e->name,
                           (unsigned long)e->csize);
-            rc = TIU_E_FORMAT;
+            rc = TI_E_FORMAT;
             goto done;
         }
-        rc = tiu_zip_raw(&z, e, &stored);
-        if (rc == TIU_OK) rc = tiu_tns_decode_entry(e, &stored, plain_limit(e, stored.len), &plain);
-        if (rc != TIU_OK) {
-            char detail[TIU_ERRMSG];
+        rc = ti_zip_raw(&z, e, &stored);
+        if (rc == TI_OK) rc = ti_tns_decode_entry(e, &stored, plain_limit(e, stored.len), &plain);
+        if (rc != TI_OK) {
+            char detail[TI_ERRMSG];
 
-            snprintf(detail, sizeof detail, "%s", tiu_error_str());
-            tiu_error_set(rc, "%s: Document.xml: %s", file, detail);
+            snprintf(detail, sizeof detail, "%s", ti_error_str());
+            ti_error_set(rc, "%s: Document.xml: %s", file, detail);
             goto done;
         }
 
@@ -711,10 +711,10 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
             /* Read: no block found is an empty report, not an error. */
             settings_span s;
 
-            if (find_settings(plain.data, plain.len, 0, &s) == TIU_OK) {
+            if (find_settings(plain.data, plain.len, 0, &s) == TI_OK) {
                 print_settings(plain.data, plain.len, &s);
             }
-            rc = TIU_OK;
+            rc = TI_OK;
             goto done;
         }
 
@@ -723,48 +723,48 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
             settings_span s, more;
 
             rc = find_settings(plain.data, plain.len, 0, &s);
-            if (rc != TIU_OK) {
-                tiu_error_set(TIU_E_FORMAT, "%s: Document.xml has no <settings> block", file);
-                rc = TIU_E_FORMAT;
+            if (rc != TI_OK) {
+                ti_error_set(TI_E_FORMAT, "%s: Document.xml has no <settings> block", file);
+                rc = TI_E_FORMAT;
                 goto done;
             }
-            if (find_settings(plain.data, plain.len, s.close_at, &more) == TIU_OK) {
-                tiu_error_set(TIU_E_FORMAT, "%s: Document.xml has more than one <settings> block",
+            if (find_settings(plain.data, plain.len, s.close_at, &more) == TI_OK) {
+                ti_error_set(TI_E_FORMAT, "%s: Document.xml has more than one <settings> block",
                               file);
-                rc = TIU_E_FORMAT;
+                rc = TI_E_FORMAT;
                 goto done;
             }
         }
         rc = apply_sets(file, &plain, sets, nsets);
-        if (rc != TIU_OK) goto done;
+        if (rc != TI_OK) goto done;
 
         rc = patch_to_payload(e, &stored, &plain, &new_stored);
-        if (rc != TIU_OK) {
-            char detail[TIU_ERRMSG];
+        if (rc != TI_OK) {
+            char detail[TI_ERRMSG];
 
-            snprintf(detail, sizeof detail, "%s", tiu_error_str());
-            tiu_error_set(rc, "%s: Document.xml: %s", file, detail);
+            snprintf(detail, sizeof detail, "%s", ti_error_str());
+            ti_error_set(rc, "%s: Document.xml: %s", file, detail);
             goto done;
         }
 
-        items = tiu_zalloc(z.count * sizeof *items);
-        bufs = tiu_zalloc(z.count * sizeof *bufs);
+        items = ti_zalloc(z.count * sizeof *items);
+        bufs = ti_zalloc(z.count * sizeof *bufs);
         if (items == NULL || bufs == NULL) {
-            rc = TIU_E_IO;
+            rc = TI_E_IO;
             goto done;
         }
         for (k = 0; k < z.count; k++) {
-            const tiu_zip_entry *x = &z.entries[k];
-            tiu_zip_item *it = &items[k];
+            const ti_zip_entry *x = &z.entries[k];
+            ti_zip_item *it = &items[k];
 
-            if ((size_t)x->csize > TIU_SETTINGS_MAX_PAYLOAD) {
-                tiu_error_set(TIU_E_FORMAT, "entry \"%s\" declares %lu bytes, refusing", x->name,
+            if ((size_t)x->csize > TI_SETTINGS_MAX_PAYLOAD) {
+                ti_error_set(TI_E_FORMAT, "entry \"%s\" declares %lu bytes, refusing", x->name,
                               (unsigned long)x->csize);
-                rc = TIU_E_FORMAT;
+                rc = TI_E_FORMAT;
                 goto done;
             }
-            rc = tiu_zip_raw(&z, x, &bufs[k]);
-            if (rc != TIU_OK) goto done;
+            rc = ti_zip_raw(&z, x, &bufs[k]);
+            if (rc != TI_OK) goto done;
             snprintf(it->name, sizeof it->name, "%s", x->name);
             it->data = bufs[k].data;
             it->size = bufs[k].len;
@@ -778,36 +778,36 @@ int tiu_cmd_doc_settings(int argc, char **argv) {
         items[0].size = new_stored.len;
         /* crc32 and uncompressed size describe the readable document, the way
            verify reads them back. */
-        items[0].crc32 = tiu_crc32(plain.data, plain.len);
+        items[0].crc32 = ti_crc32(plain.data, plain.len);
         items[0].usize = (uint32_t)plain.len;
 
         /* A rewrite replaces the document on disk: -f, or a real yes. A dry
            run writes nothing, so it asks nothing. */
-        if (!force && !tiu_g.dry_run) {
+        if (!force && !ti_g.dry_run) {
             rc = confirm_rewrite(file, sets, nsets);
-            if (rc != TIU_OK) goto done;
+            if (rc != TI_OK) goto done;
         }
-        rc = tiu_zip_write(items, z.count, z.version, &out);
-        if (rc != TIU_OK) goto done;
-        rc = tiu_check_write(file);
-        if (rc != TIU_OK) goto done;
-        if (!tiu_g.dry_run) rc = tiu_write_atomic(file, out.data, out.len);
-        if (rc != TIU_OK) goto done;
-        if (!tiu_g.dry_run) tiu_progress("wrote %d settings into %s", (int)nsets, file);
+        rc = ti_zip_write(items, z.count, z.version, &out);
+        if (rc != TI_OK) goto done;
+        rc = ti_check_write(file);
+        if (rc != TI_OK) goto done;
+        if (!ti_g.dry_run) rc = ti_write_atomic(file, out.data, out.len);
+        if (rc != TI_OK) goto done;
+        if (!ti_g.dry_run) ti_progress("wrote %d settings into %s", (int)nsets, file);
     }
 
 done:
-    tiu_free(sets);
+    ti_free(sets);
     if (bufs != NULL) {
-        for (k = 0; k < z.count; k++) tiu_buf_free(&bufs[k]);
-        tiu_free(bufs);
+        for (k = 0; k < z.count; k++) ti_buf_free(&bufs[k]);
+        ti_free(bufs);
     }
-    tiu_free(items);
-    if (zopen) tiu_zip_close(&z);
-    tiu_buf_free(&out);
-    tiu_buf_free(&new_stored);
-    tiu_buf_free(&plain);
-    tiu_buf_free(&stored);
-    tiu_buf_free(&raw);
+    ti_free(items);
+    if (zopen) ti_zip_close(&z);
+    ti_buf_free(&out);
+    ti_buf_free(&new_stored);
+    ti_buf_free(&plain);
+    ti_buf_free(&stored);
+    ti_buf_free(&raw);
     return rc;
 }

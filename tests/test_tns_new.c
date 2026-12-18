@@ -92,7 +92,7 @@ static void put_str(const char *name, const char *s) {
 
 /* --------------------------------------------------------------- reading */
 
-static char *zdup(const tiu_buf *b) {
+static char *zdup(const ti_buf *b) {
     char *s = malloc(b->len + 1);
     if (s == NULL) exit(1);
     if (b->len) memcpy(s, b->data, b->len);
@@ -100,32 +100,32 @@ static char *zdup(const tiu_buf *b) {
     return s;
 }
 
-static bool open_doc(const char *path, tiu_buf *raw, tiu_zip *z) {
-    tiu_buf_init(raw);
+static bool open_doc(const char *path, ti_buf *raw, ti_zip *z) {
+    ti_buf_init(raw);
     memset(z, 0, sizeof *z);
-    if (tiu_buf_read_file(path, raw) != TIU_OK) return false;
-    if (tiu_zip_open(raw->data, raw->len, z) != TIU_OK) {
-        tiu_buf_free(raw);
+    if (ti_buf_read_file(path, raw) != TI_OK) return false;
+    if (ti_zip_open(raw->data, raw->len, z) != TI_OK) {
+        ti_buf_free(raw);
         return false;
     }
     return true;
 }
 
 /* Plain bytes of one entry, NUL-terminated. Caller frees. */
-static char *entry_text(const tiu_zip *z, const char *name) {
-    const tiu_zip_entry *e = tiu_zip_find(z, name);
-    tiu_buf stored, plain;
+static char *entry_text(const ti_zip *z, const char *name) {
+    const ti_zip_entry *e = ti_zip_find(z, name);
+    ti_buf stored, plain;
     char *s = NULL;
 
     if (e == NULL) return NULL;
-    tiu_buf_init(&stored);
-    tiu_buf_init(&plain);
-    if (tiu_zip_raw(z, e, &stored) == TIU_OK &&
-        tiu_tns_decode_entry(e, &stored, TIU_TNS_MAX_PLAIN, &plain) == TIU_OK) {
+    ti_buf_init(&stored);
+    ti_buf_init(&plain);
+    if (ti_zip_raw(z, e, &stored) == TI_OK &&
+        ti_tns_decode_entry(e, &stored, TI_TNS_MAX_PLAIN, &plain) == TI_OK) {
         s = zdup(&plain);
     }
-    tiu_buf_free(&stored);
-    tiu_buf_free(&plain);
+    ti_buf_free(&stored);
+    ti_buf_free(&plain);
     return s;
 }
 
@@ -134,10 +134,10 @@ static char *entry_text(const tiu_zip *z, const char *name) {
 /* One level of character references, in a single pass: an escaped ampersand
    must not be read as the start of the reference after it. */
 static char *unescape_once(const char *s, size_t n) {
-    tiu_buf out;
+    ti_buf out;
     size_t i = 0;
 
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     while (i < n) {
         const char *rep = NULL;
         size_t skip = 0;
@@ -150,16 +150,16 @@ static char *unescape_once(const char *s, size_t n) {
             else if (n - i >= 6 && !memcmp(s + i, "&apos;", 6)) { rep = "'"; skip = 6; }
         }
         if (skip) {
-            tiu_buf_append(&out, rep, 1);
+            ti_buf_append(&out, rep, 1);
             i += skip;
         } else {
-            tiu_buf_append(&out, s + i, 1);
+            ti_buf_append(&out, s + i, 1);
             i++;
         }
     }
     {
         char *r = zdup(&out);
-        tiu_buf_free(&out);
+        ti_buf_free(&out);
         return r;
     }
 }
@@ -192,11 +192,11 @@ static void strip_caret(char *s) {
 static char *recovered_text(const char *tree) {
     static const char leaf_open[] = "<leaf name=\"1word\"";
     const char *p = tree;
-    tiu_buf out;
+    ti_buf out;
     bool first = true;
     char *s;
 
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     while ((p = strstr(p, leaf_open)) != NULL) {
         const char *gt = strchr(p, '>');
         const char *end;
@@ -207,14 +207,14 @@ static char *recovered_text(const char *tree) {
         if (end == NULL) break;
         line = unescape_once(gt + 1, (size_t)(end - gt - 1));
         strip_caret(line);
-        if (!first) tiu_buf_append(&out, "\n", 1);
-        tiu_buf_append(&out, line, strlen(line));
+        if (!first) ti_buf_append(&out, "\n", 1);
+        ti_buf_append(&out, line, strlen(line));
         free(line);
         first = false;
         p = end + 1;
     }
     s = zdup(&out);
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
     return s;
 }
 
@@ -226,8 +226,8 @@ static char *build(const char *text, const char *outname) {
     char in[WORK_CAP], out[WORK_CAP];
     char *argv[3];
     char *prob = NULL;
-    tiu_buf raw;
-    tiu_zip z;
+    ti_buf raw;
+    ti_zip z;
     int rc;
 
     work(in, sizeof in, "in.txt");
@@ -237,11 +237,11 @@ static char *build(const char *text, const char *outname) {
     argv[0] = in;
     argv[1] = (char *)"-o";
     argv[2] = out;
-    rc = tiu_cmd_tns_new(3, argv);
+    rc = ti_cmd_tns_new(3, argv);
     checks++;
-    if (rc != TIU_OK) {
+    if (rc != TI_OK) {
         failures++;
-        printf("FAIL: ti tns new returned %d: %s\n", rc, tiu_error_str());
+        printf("FAIL: ti tns new returned %d: %s\n", rc, ti_error_str());
         return NULL;
     }
     if (!open_doc(out, &raw, &z)) {
@@ -249,8 +249,8 @@ static char *build(const char *text, const char *outname) {
         return NULL;
     }
     prob = entry_text(&z, "Problem1.xml");
-    tiu_zip_close(&z);
-    tiu_buf_free(&raw);
+    ti_zip_close(&z);
+    ti_buf_free(&raw);
     return prob;
 }
 
@@ -288,10 +288,10 @@ static const char EXPECTED_AB[] =
 
 static void test_shapes(void) {
     char out[WORK_CAP], in[WORK_CAP];
-    tiu_buf raw;
-    tiu_zip z;
+    ti_buf raw;
+    ti_zip z;
     char *doc, *prob, *tree;
-    const tiu_zip_entry *e0, *e1;
+    const ti_zip_entry *e0, *e1;
     bool ok;
 
     {
@@ -303,7 +303,7 @@ static void test_shapes(void) {
         argv[0] = in;
         argv[1] = (char *)"-o";
         argv[2] = out;
-        check(tiu_cmd_tns_new(3, argv) == TIU_OK, "build for shape checks", __LINE__);
+        check(ti_cmd_tns_new(3, argv) == TI_OK, "build for shape checks", __LINE__);
     }
 
     ok = open_doc(out, &raw, &z);
@@ -346,14 +346,14 @@ static void test_shapes(void) {
     /* The recorded CRC and size must describe the plaintext, or the calculator
        rejects the entry after inflating it. */
     if (e0 && e1 && doc && prob) {
-        CHECK(e0->crc32 == tiu_crc32(doc, strlen(doc)));
-        CHECK(e1->crc32 == tiu_crc32(prob, strlen(prob)));
+        CHECK(e0->crc32 == ti_crc32(doc, strlen(doc)));
+        CHECK(e1->crc32 == ti_crc32(prob, strlen(prob)));
     }
 
     free(doc);
     free(prob);
-    tiu_zip_close(&z);
-    tiu_buf_free(&raw);
+    ti_zip_close(&z);
+    ti_buf_free(&raw);
 }
 
 static void test_text(void) {
@@ -401,21 +401,21 @@ static void test_contract(void) {
     {
         char *a[] = { in };
         put_str("in.txt", "hello");
-        CHECK(tiu_cmd_tns_new(1, a) == TIU_E_USAGE);
+        CHECK(ti_cmd_tns_new(1, a) == TI_E_USAGE);
     }
     /* No input file at all. */
-    CHECK(tiu_cmd_tns_new(0, NULL) == TIU_E_USAGE);
+    CHECK(ti_cmd_tns_new(0, NULL) == TI_E_USAGE);
 
     /* "-" is not a file: a container is binary. */
     {
         char *a[] = { in, (char *)"-o", (char *)"-" };
-        CHECK(tiu_cmd_tns_new(3, a) == TIU_E_USAGE);
+        CHECK(ti_cmd_tns_new(3, a) == TI_E_USAGE);
     }
 
     /* A source that does not exist. */
     {
         char *a[] = { absent, (char *)"-o", out };
-        CHECK(tiu_cmd_tns_new(3, a) != TIU_OK);
+        CHECK(ti_cmd_tns_new(3, a) != TI_OK);
     }
 
     /* An existing destination survives without -f, and is replaced with it. */
@@ -426,7 +426,7 @@ static void test_contract(void) {
     argv[0] = in;
     argv[1] = (char *)"-o";
     argv[2] = out;
-    CHECK(tiu_cmd_tns_new(3, argv) == TIU_E_USAGE);
+    CHECK(ti_cmd_tns_new(3, argv) == TI_E_USAGE);
     {
         char keep[64] = {0};
         FILE *f = fopen(out, "rb");
@@ -438,7 +438,7 @@ static void test_contract(void) {
     }
     {
         char *a[] = { in, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(4, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(4, a) == TI_OK);
         CHECK(stat(out, &st) == 0 && st.st_size != before);
     }
 
@@ -446,9 +446,9 @@ static void test_contract(void) {
     {
         char *a[] = { in, (char *)"-o", dry };
         unlink(dry);
-        tiu_g.dry_run = true;
-        CHECK(tiu_cmd_tns_new(3, a) == TIU_OK);
-        tiu_g.dry_run = false;
+        ti_g.dry_run = true;
+        CHECK(ti_cmd_tns_new(3, a) == TI_OK);
+        ti_g.dry_run = false;
         CHECK(access(dry, F_OK) != 0);
     }
 
@@ -456,8 +456,8 @@ static void test_contract(void) {
     {
         char *a1[] = { in, (char *)"-o", dry, (char *)"--type", (char *)"bogus" };
         char *a2[] = { in, (char *)"-o", dry, (char *)"--type" };
-        CHECK(tiu_cmd_tns_new(5, a1) == TIU_E_USAGE);
-        CHECK(tiu_cmd_tns_new(4, a2) == TIU_E_USAGE);
+        CHECK(ti_cmd_tns_new(5, a1) == TI_E_USAGE);
+        CHECK(ti_cmd_tns_new(4, a2) == TI_E_USAGE);
     }
 }
 
@@ -465,7 +465,7 @@ static void test_contract(void) {
 static char *extract_lua_script(const char *prob) {
     const char *p = strstr(prob, "<sc:script ");
     const char *end;
-    tiu_buf out;
+    ti_buf out;
     char *s;
 
     if (p == NULL) return NULL;
@@ -475,20 +475,20 @@ static char *extract_lua_script(const char *prob) {
     end = strstr(p, "</sc:script>");
     if (end == NULL) return NULL;
 
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     while (p < end) {
         if ((size_t)(end - p) >= 9 && memcmp(p, "<![CDATA[", 9) == 0) {
             const char *close = strstr(p + 9, "]]>");
             if (close == NULL || close >= end) break;
-            tiu_buf_append(&out, p + 9, (size_t)(close - (p + 9)));
+            ti_buf_append(&out, p + 9, (size_t)(close - (p + 9)));
             p = close + 3;
         } else {
-            tiu_buf_append(&out, p, 1);
+            ti_buf_append(&out, p, 1);
             p++;
         }
     }
     s = zdup(&out);
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
     return s;
 }
 
@@ -499,8 +499,8 @@ static void test_lua(void) {
         "  gc:drawString(s, 10, 10)\n"
         "end\n";
     char in[WORK_CAP], txt[WORK_CAP], out[WORK_CAP], nul[WORK_CAP];
-    tiu_buf raw;
-    tiu_zip z;
+    ti_buf raw;
+    ti_zip z;
     char *prob, *got;
 
     work(in, sizeof in, "script.lua");
@@ -513,7 +513,7 @@ static void test_lua(void) {
     /* Extension auto-detection (.lua). */
     {
         char *a[] = { in, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(4, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(4, a) == TI_OK);
     }
     if (open_doc(out, &raw, &z)) {
         CHECK(z.count == 2);
@@ -530,8 +530,8 @@ static void test_lua(void) {
             free(got);
             free(prob);
         }
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         CHECK(0);
     }
@@ -540,8 +540,8 @@ static void test_lua(void) {
     {
         char *a[] = { txt, (char *)"-o", out, (char *)"--type=lua", (char *)"-f" };
         char *bad[] = { in, txt, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(5, a) == TIU_OK);
-        CHECK(tiu_cmd_tns_new(5, bad) == TIU_E_USAGE);
+        CHECK(ti_cmd_tns_new(5, a) == TI_OK);
+        CHECK(ti_cmd_tns_new(5, bad) == TI_E_USAGE);
     }
 
     /* NUL byte in Lua source is rejected cleanly. */
@@ -552,7 +552,7 @@ static void test_lua(void) {
             fwrite("x\0y", 1, 3, f);
             fclose(f);
         }
-        CHECK(tiu_cmd_tns_new(4, a) != TIU_OK);
+        CHECK(ti_cmd_tns_new(4, a) != TI_OK);
     }
 }
 
@@ -560,8 +560,8 @@ static void test_python(void) {
     static const char py_main[] = "import helper\nprint(helper.msg())\n";
     static const char py_help[] = "def msg():\n    return 'hi & <ok>'\n";
     char p1[WORK_CAP], p2[WORK_CAP], sub[WORK_CAP], dup[WORK_CAP], out[WORK_CAP];
-    tiu_buf raw;
-    tiu_zip z;
+    ti_buf raw;
+    ti_zip z;
     char *prob, *g1, *g2;
 
     work(p1, sizeof p1, "main.py");
@@ -581,7 +581,7 @@ static void test_python(void) {
     /* Multiple .py files: first becomes primary in Problem1.xml. */
     {
         char *a[] = { p1, p2, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(5, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(5, a) == TI_OK);
     }
     if (open_doc(out, &raw, &z)) {
         CHECK(z.count == 4);
@@ -605,8 +605,8 @@ static void test_python(void) {
         EQ(g2, py_help);
         free(g1);
         free(g2);
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         CHECK(0);
     }
@@ -618,15 +618,15 @@ static void test_python(void) {
         char *a_res[] = { docxml, (char *)"--type", (char *)"py", (char *)"-o", out, (char *)"-f" };
         work(docxml, sizeof docxml, "Document.xml");
         put_str("Document.xml", "x");
-        CHECK(tiu_cmd_tns_new(5, a_dup) == TIU_E_USAGE);
-        CHECK(tiu_cmd_tns_new(6, a_res) == TIU_E_USAGE);
+        CHECK(ti_cmd_tns_new(5, a_dup) == TI_E_USAGE);
+        CHECK(ti_cmd_tns_new(6, a_res) == TI_E_USAGE);
     }
 }
 
 static void put_png(const char *name, uint32_t w, uint32_t h, uint32_t rgba) {
     char path[WORK_CAP];
-    tiu_img img;
-    tiu_buf png;
+    ti_img img;
+    ti_buf png;
     uint32_t *px;
     FILE *f;
 
@@ -636,23 +636,23 @@ static void put_png(const char *name, uint32_t w, uint32_t h, uint32_t rgba) {
     img.width = w;
     img.height = h;
     img.rgba = px;
-    tiu_buf_init(&png);
-    if (tiu_img_png_encode(&img, &png) != TIU_OK) exit(1);
+    ti_buf_init(&png);
+    if (ti_img_png_encode(&img, &png) != TI_OK) exit(1);
 
     work(path, sizeof path, name);
     f = fopen(path, "wb");
     if (!f) exit(1);
     fwrite(png.data, 1, png.len, f);
     fclose(f);
-    tiu_buf_free(&png);
+    ti_buf_free(&png);
     free(px);
 }
 
 static void test_images_and_lua_res(void) {
     char p1[WORK_CAP], p2[WORK_CAP], lua[WORK_CAP], out[WORK_CAP], txt[WORK_CAP];
-    tiu_buf raw;
-    tiu_zip z;
-    tiu_img_inventory inv;
+    ti_buf raw;
+    ti_zip z;
+    ti_img_inventory inv;
     char *prob;
 
     work(p1, sizeof p1, "pic1.png");
@@ -668,7 +668,7 @@ static void test_images_and_lua_res(void) {
     /* Single PNG -> viewer .tns with page0.bmp + _RES. */
     {
         char *a[] = { p1, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(4, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(4, a) == TI_OK);
     }
     if (open_doc(out, &raw, &z)) {
         CHECK(z.count == 3);
@@ -682,11 +682,11 @@ static void test_images_and_lua_res(void) {
             CHECK(strstr(prob, "_R.IMG.img") != NULL);
             free(prob);
         }
-        CHECK(tiu_img_scan_container(&z, &inv) == TIU_OK);
+        CHECK(ti_img_scan_container(&z, &inv) == TI_OK);
         CHECK(inv.ok == 1 && inv.members[0].width == 3 && inv.members[0].height == 2);
-        tiu_img_inventory_free(&inv);
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_img_inventory_free(&inv);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         CHECK(0);
     }
@@ -694,17 +694,17 @@ static void test_images_and_lua_res(void) {
     /* Multiple PNGs -> page0.bmp, page1.bmp. */
     {
         char *a[] = { p1, p2, (char *)"-o", out, (char *)"-f" };
-        CHECK(tiu_cmd_tns_new(5, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(5, a) == TI_OK);
     }
     if (open_doc(out, &raw, &z)) {
         CHECK(z.count == 4);
         EQ(z.entries[2].name, "page0.bmp");
         EQ(z.entries[3].name, "page1.bmp");
-        CHECK(tiu_img_scan_container(&z, &inv) == TIU_OK);
+        CHECK(ti_img_scan_container(&z, &inv) == TI_OK);
         CHECK(inv.ok == 2 && inv.members[1].width == 2 && inv.members[1].height == 4);
-        tiu_img_inventory_free(&inv);
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_img_inventory_free(&inv);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         CHECK(0);
     }
@@ -714,7 +714,7 @@ static void test_images_and_lua_res(void) {
         char bg[WORK_CAP + 8];
         char *a[] = { lua, (char *)"--res", p1, (char *)"--res", bg, (char *)"-o", out, (char *)"-f" };
         snprintf(bg, sizeof bg, "bg=%s", p2);
-        CHECK(tiu_cmd_tns_new(8, a) == TIU_OK);
+        CHECK(ti_cmd_tns_new(8, a) == TI_OK);
     }
     if (open_doc(out, &raw, &z)) {
         CHECK(z.count == 4);
@@ -727,8 +727,8 @@ static void test_images_and_lua_res(void) {
             CHECK(strstr(prob, "AACAAIpic1.bmpAAEpic1AAGbg.bmpAACbg</sc:mde>") != NULL);
             free(prob);
         }
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         CHECK(0);
     }
@@ -740,9 +740,9 @@ static void test_images_and_lua_res(void) {
         char *a_badvar[] = { lua, (char *)"--res", bad_var, (char *)"-o", out, (char *)"-f" };
         char *a_dup[] = { lua, (char *)"--res", p1, (char *)"--res", p1, (char *)"-o", out, (char *)"-f" };
         snprintf(bad_var, sizeof bad_var, "1bad=%s", p1);
-        CHECK(tiu_cmd_tns_new(6, a_nonlua) == TIU_E_USAGE);
-        CHECK(tiu_cmd_tns_new(6, a_badvar) == TIU_E_USAGE);
-        CHECK(tiu_cmd_tns_new(8, a_dup) == TIU_E_USAGE);
+        CHECK(ti_cmd_tns_new(6, a_nonlua) == TI_E_USAGE);
+        CHECK(ti_cmd_tns_new(6, a_badvar) == TI_E_USAGE);
+        CHECK(ti_cmd_tns_new(8, a_dup) == TI_E_USAGE);
     }
 }
 

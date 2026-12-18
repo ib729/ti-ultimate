@@ -1,5 +1,5 @@
-#ifndef TIU_TESTS_WIRE_H
-#define TIU_TESTS_WIRE_H
+#ifndef TI_TESTS_WIRE_H
+#define TI_TESTS_WIRE_H
 
 /* Shared mock-transport harness for the dev command tests: frame walking over
  * the sent log, and helpers to queue the bytes a calculator would send back.
@@ -68,7 +68,7 @@ static inline void check_bytes(const void *got, size_t n, const void *want, size
 /* Reading back what the host sent.                                     */
 
 typedef struct {
-    tiu_link_hdr   hd;
+    ti_link_hdr   hd;
     const uint8_t *data;
     size_t         len;
 } wire_frame;
@@ -76,33 +76,33 @@ typedef struct {
 /* Walks the sent log frame by frame, small and big framing both: a payload of
    255 bytes or more (an OS data packet) travels as data_size 0xFF with a
    4-byte big-endian length behind the header. */
-static inline int wire_next(const tiu_buf *b, size_t *off, wire_frame *f) {
+static inline int wire_next(const ti_buf *b, size_t *off, wire_frame *f) {
     const uint8_t *p;
     size_t body, prefix = 0, total;
 
-    if (*off + TIU_LINK_HDR > b->len) return 0;
+    if (*off + TI_LINK_HDR > b->len) return 0;
     p = b->data + *off;
     if (p[12] == 0xFF) {
-        if (*off + TIU_LINK_HDR + 4 > b->len) return 0;
-        body = tiu_rd32be(p + TIU_LINK_HDR);
+        if (*off + TI_LINK_HDR + 4 > b->len) return 0;
+        body = ti_rd32be(p + TI_LINK_HDR);
         prefix = 4;
     } else {
         body = p[12];
     }
-    total = TIU_LINK_HDR + prefix + body;
+    total = TI_LINK_HDR + prefix + body;
     if (*off + total > b->len) return 0;
     memset(f, 0, sizeof *f);
-    f->hd.magic = tiu_rd16be(p);
-    f->hd.src_addr = tiu_rd16be(p + 2);
-    f->hd.src_sid = tiu_rd16be(p + 4);
-    f->hd.dst_addr = tiu_rd16be(p + 6);
-    f->hd.dst_sid = tiu_rd16be(p + 8);
-    f->hd.data_checksum = tiu_rd16be(p + 10);
+    f->hd.magic = ti_rd16be(p);
+    f->hd.src_addr = ti_rd16be(p + 2);
+    f->hd.src_sid = ti_rd16be(p + 4);
+    f->hd.dst_addr = ti_rd16be(p + 6);
+    f->hd.dst_sid = ti_rd16be(p + 8);
+    f->hd.data_checksum = ti_rd16be(p + 10);
     f->hd.data_size = p[12];
     f->hd.ack = p[13];
     f->hd.seq = p[14];
     f->hd.header_checksum = p[15];
-    f->data = p + TIU_LINK_HDR + prefix;
+    f->data = p + TI_LINK_HDR + prefix;
     f->len = body;
     *off += total;
     return 1;
@@ -110,7 +110,7 @@ static inline int wire_next(const tiu_buf *b, size_t *off, wire_frame *f) {
 
 #define WIRE_MAX 160
 
-static inline size_t frames_collect(const tiu_buf *b, wire_frame *out, size_t cap) {
+static inline size_t frames_collect(const ti_buf *b, wire_frame *out, size_t cap) {
     size_t off = 0, n = 0;
     wire_frame f;
     while (wire_next(b, &off, &f)) {
@@ -122,7 +122,7 @@ static inline size_t frames_collect(const tiu_buf *b, wire_frame *out, size_t ca
 
 /* How many payload packets the host pointed at a service: the ack-flagged
    control frames and the disconnect frame (source 0x40DE) do not count. */
-static inline size_t frames_to(const tiu_buf *b, uint16_t dst_sid) {
+static inline size_t frames_to(const ti_buf *b, uint16_t dst_sid) {
     size_t off = 0, n = 0;
     wire_frame f;
     while (wire_next(b, &off, &f)) {
@@ -134,14 +134,14 @@ static inline size_t frames_to(const tiu_buf *b, uint16_t dst_sid) {
 /* ------------------------------------------------------------------ */
 /* Queueing what the calculator would send.                             */
 
-static inline int enc_frame(tiu_buf *out, uint16_t src_addr, uint16_t dst_addr, uint16_t src_sid,
+static inline int enc_frame(ti_buf *out, uint16_t src_addr, uint16_t dst_addr, uint16_t src_sid,
                      uint16_t dst_sid, uint8_t ack, uint8_t seq, const void *data, size_t n) {
-    uint8_t frame[TIU_LINK_HDR + 4 + TIU_LINK_MAX_BIG];
-    tiu_link_hdr h;
+    uint8_t frame[TI_LINK_HDR + 4 + TI_LINK_MAX_BIG];
+    ti_link_hdr h;
     size_t len;
 
     memset(&h, 0, sizeof h);
-    h.magic = TIU_LINK_MAGIC;
+    h.magic = TI_LINK_MAGIC;
     h.src_addr = src_addr;
     h.src_sid = src_sid;
     h.dst_addr = dst_addr;
@@ -149,29 +149,29 @@ static inline int enc_frame(tiu_buf *out, uint16_t src_addr, uint16_t dst_addr, 
     h.data_size = (n >= 0xFF) ? 0xFF : (uint8_t)n;
     h.ack = ack;
     h.seq = seq;
-    if (n < 0xFF) h.data_checksum = tiu_link_data_checksum(data, n);
-    len = tiu_link_encode(&h, data, n, frame, sizeof frame);
+    if (n < 0xFF) h.data_checksum = ti_link_data_checksum(data, n);
+    len = ti_link_encode(&h, data, n, frame, sizeof frame);
     if (len == 0) {
         wire_fails++;
         printf("FAIL: cannot encode a %zu byte test frame\n", n);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
-    return tiu_buf_append(out, frame, len);
+    return ti_buf_append(out, frame, len);
 }
 
 static inline void q_raw(uint16_t src_addr, uint16_t dst_addr, uint16_t src_sid, uint16_t dst_sid,
                   uint8_t ack, uint8_t seq, const void *data, size_t n) {
-    tiu_buf stream;
+    ti_buf stream;
     int rc;
 
-    tiu_buf_init(&stream);
+    ti_buf_init(&stream);
     rc = enc_frame(&stream, src_addr, dst_addr, src_sid, dst_sid, ack, seq, data, n);
-    if (rc == TIU_OK) rc = tiu_mock_queue_response(stream.data, stream.len);
-    if (rc != TIU_OK) {
+    if (rc == TI_OK) rc = ti_mock_queue_response(stream.data, stream.len);
+    if (rc != TI_OK) {
         wire_fails++;
         printf("FAIL: cannot queue a test frame\n");
     }
-    tiu_buf_free(&stream);
+    ti_buf_free(&stream);
 }
 
 static inline void q_dev(uint16_t src_sid, uint16_t dst_sid, uint8_t seq, const void *data, size_t n) {
@@ -182,7 +182,7 @@ static inline void q_dev(uint16_t src_sid, uint16_t dst_sid, uint8_t seq, const 
    sequence and names the device service in its two-byte payload. */
 static inline void q_ack(uint16_t host_sid, uint8_t seq, uint16_t payload) {
     uint8_t p[2];
-    tiu_wr16be(p, payload);
+    ti_wr16be(p, payload);
     q_raw(DEV_ADDR, HOST_ADDR, seq ? 0x00FF : 0x00FE, host_sid, 0x0A, seq, p, sizeof p);
 }
 
@@ -220,7 +220,7 @@ static inline void info_record(uint8_t *rec /* 1 + 109 bytes */, uint8_t run_lev
     rec[1 + 64] = hw_type;
 }
 
-/* The two descriptor round trips tiu_session_info makes, in the order the
+/* The two descriptor round trips ti_session_info makes, in the order the
    session reads them: the acknowledgement of each request, then its answer.
    They ride the info service's host id 0x8002, sequences 3 and 4. */
 static inline void q_info_answers(uint8_t run_level, uint8_t battery, uint8_t charging,
@@ -246,7 +246,7 @@ static inline void q_extension(const void *ext, size_t n) {
 /* Running a command with its stdout captured, so a receipt can be
    asserted.  Diagnostics stay on stderr and keep their messages. */
 
-static inline int capture_stdout(tiu_buf *out, int (*fn)(int, char **), int argc, char **argv) {
+static inline int capture_stdout(ti_buf *out, int (*fn)(int, char **), int argc, char **argv) {
     uint8_t chunk[4096];
     int fds[2], saved;
     ssize_t got;
@@ -266,7 +266,7 @@ static inline int capture_stdout(tiu_buf *out, int (*fn)(int, char **), int argc
     dup2(saved, STDOUT_FILENO);
     close(saved);
     while ((got = read(fds[0], chunk, sizeof chunk)) > 0) {
-        if (tiu_buf_append(out, chunk, (size_t)got) != TIU_OK) break;
+        if (ti_buf_append(out, chunk, (size_t)got) != TI_OK) break;
     }
     close(fds[0]);
     return rc;
@@ -275,27 +275,27 @@ static inline int capture_stdout(tiu_buf *out, int (*fn)(int, char **), int argc
 /* Runs a command entry point, discarding its stdout (the receipt is asserted
    elsewhere); diagnostics stay on stderr. */
 static inline int discard_stdout(int (*fn)(int, char **), int argc, char **argv) {
-    tiu_buf tmp;
+    ti_buf tmp;
     int rc;
-    tiu_buf_init(&tmp);
+    ti_buf_init(&tmp);
     rc = capture_stdout(&tmp, fn, argc, argv);
-    tiu_buf_free(&tmp);
+    ti_buf_free(&tmp);
     return rc;
 }
 
-static inline tiu_session *open_ready(void) {
-    tiu_session *s = NULL;
+static inline ti_session *open_ready(void) {
+    ti_session *s = NULL;
 
-    tiu_mock_reset();
-    if (tiu_transport_select("mock") != TIU_OK) {
+    ti_mock_reset();
+    if (ti_transport_select("mock") != TI_OK) {
         wire_fails++;
         printf("FAIL: cannot select the mock transport\n");
         return NULL;
     }
     q_open_14();
-    if (tiu_session_open(&s) != TIU_OK) {
+    if (ti_session_open(&s) != TI_OK) {
         wire_fails++;
-        printf("FAIL: session open: %s\n", tiu_error_str());
+        printf("FAIL: session open: %s\n", ti_error_str());
         return NULL;
     }
     return s;

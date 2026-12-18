@@ -20,7 +20,7 @@
 
 #define CAP 40960 /* room for a Zehn at the last scannable offset plus a stub */
 
-#define ZEHN_HDR TIU_NDLESS_ZEHN_HEADER_BYTES
+#define ZEHN_HDR TI_NDLESS_ZEHN_HEADER_BYTES
 
 /* The metadata blob every image carries: name, author, notice, in that order,
    with the offsets the flag table below points at. */
@@ -60,23 +60,23 @@ static size_t build_zehn(uint8_t *dst, int compressed) {
     size_t i;
 
     memset(dst, 0, total);
-    tiu_wr32le(dst + 0, 0x6e68655au); /* "Zehn" */
-    tiu_wr32le(dst + 4, 1u);
-    tiu_wr32le(dst + 8, (uint32_t)total);
-    tiu_wr32le(dst + 12, RELOC_COUNT);
-    tiu_wr32le(dst + 16, FLAG_COUNT);
-    tiu_wr32le(dst + 20, (uint32_t)EXTRA_BYTES);
-    tiu_wr32le(dst + 24, (uint32_t)total + 64u); /* trailing zero-fill */
-    tiu_wr32le(dst + 28, 8u);                    /* entry, inside the payload */
+    ti_wr32le(dst + 0, 0x6e68655au); /* "Zehn" */
+    ti_wr32le(dst + 4, 1u);
+    ti_wr32le(dst + 8, (uint32_t)total);
+    ti_wr32le(dst + 12, RELOC_COUNT);
+    ti_wr32le(dst + 16, FLAG_COUNT);
+    ti_wr32le(dst + 20, (uint32_t)EXTRA_BYTES);
+    ti_wr32le(dst + 24, (uint32_t)total + 64u); /* trailing zero-fill */
+    ti_wr32le(dst + 28, 8u);                    /* entry, inside the payload */
 
     /* relocs: compression marker or ADD_BASE(0x20), then SET_ZERO(0x14) */
-    tiu_wr32le(dst + RELOCS_OFF, compressed ? 0x00000003u : (0x20u << 8) | 0u);
-    tiu_wr32le(dst + RELOCS_OFF + 4, (0x14u << 8) | 2u);
+    ti_wr32le(dst + RELOCS_OFF, compressed ? 0x00000003u : (0x20u << 8) | 0u);
+    ti_wr32le(dst + RELOCS_OFF + 4, (0x14u << 8) | 2u);
     /* flags: name, author, notice, and an unknown type */
-    tiu_wr32le(dst + FLAGS_OFF + 0, (OFF_NAME << 8) | 8u);
-    tiu_wr32le(dst + FLAGS_OFF + 4, (OFF_AUTHOR << 8) | 9u);
-    tiu_wr32le(dst + FLAGS_OFF + 8, (OFF_NOTICE << 8) | 11u);
-    tiu_wr32le(dst + FLAGS_OFF + 12, (0x123456u << 8) | 200u);
+    ti_wr32le(dst + FLAGS_OFF + 0, (OFF_NAME << 8) | 8u);
+    ti_wr32le(dst + FLAGS_OFF + 4, (OFF_AUTHOR << 8) | 9u);
+    ti_wr32le(dst + FLAGS_OFF + 8, (OFF_NOTICE << 8) | 11u);
+    ti_wr32le(dst + FLAGS_OFF + 12, (0x123456u << 8) | 200u);
     memcpy(dst + EXTRA_OFF, EXTRA, EXTRA_BYTES);
     for (i = 0; i < PAYLOAD_LEN; i++) dst[EXEC_OFF + i] = (uint8_t)(0xA0u + i);
     return total;
@@ -105,19 +105,19 @@ static size_t build_prg(size_t stub_bytes, int with_zehn) {
 /* ---- the three container kinds ------------------------------------------ */
 
 static void test_kind_names(void) {
-    ok(strcmp(tiu_ndless_kind_name(TIU_NDLESS_ZEHN), "bare-zehn") == 0 &&
-       strcmp(tiu_ndless_kind_name(TIU_NDLESS_PRG_ZEHN), "prg-zehn") == 0 &&
-       strcmp(tiu_ndless_kind_name(TIU_NDLESS_LEGACY_PRG), "legacy-prg") == 0,
+    ok(strcmp(ti_ndless_kind_name(TI_NDLESS_ZEHN), "bare-zehn") == 0 &&
+       strcmp(ti_ndless_kind_name(TI_NDLESS_PRG_ZEHN), "prg-zehn") == 0 &&
+       strcmp(ti_ndless_kind_name(TI_NDLESS_LEGACY_PRG), "legacy-prg") == 0,
        "kind names: bare-zehn, prg-zehn, legacy-prg");
 }
 
 static void test_bare_plain(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_zehn(buf, 0);
-    int rc = tiu_ndless_parse(buf, len, &img);
+    int rc = ti_ndless_parse(buf, len, &img);
 
-    ok(rc == TIU_OK, "bare Zehn: a plain image parses");
-    ok(img.kind == TIU_NDLESS_ZEHN, "bare Zehn: kind is TIU_NDLESS_ZEHN");
+    ok(rc == TI_OK, "bare Zehn: a plain image parses");
+    ok(img.kind == TI_NDLESS_ZEHN, "bare Zehn: kind is TI_NDLESS_ZEHN");
     ok(img.size_bytes == len, "bare Zehn: size_bytes is the whole input");
     ok(img.zehn_offset == 0, "bare Zehn: the header sits at offset 0");
     ok(img.stored_bytes == len, "bare Zehn: file_size is the stored length");
@@ -144,12 +144,12 @@ static void test_bare_plain(void) {
 }
 
 static void test_bare_compressed(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_zehn(buf, 1);
-    int rc = tiu_ndless_parse(buf, len, &img);
+    int rc = ti_ndless_parse(buf, len, &img);
 
-    ok(rc == TIU_OK, "bare Zehn: a compressed image parses");
-    ok(img.kind == TIU_NDLESS_ZEHN && img.compressed,
+    ok(rc == TI_OK, "bare Zehn: a compressed image parses");
+    ok(img.kind == TI_NDLESS_ZEHN && img.compressed,
        "bare Zehn: reloc 0 type 3 value 0 sets the compression flag");
     ok(img.exec_bytes == PAYLOAD_LEN, "bare Zehn: compressed exec_bytes is the stored stream");
     ok(img.alloc_bytes > img.stored_bytes, "bare Zehn: a compressed image allocates more than it "
@@ -157,28 +157,28 @@ static void test_bare_compressed(void) {
 }
 
 static void test_compression_marker(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_zehn(buf, 0);
 
     /* Type 3 with an unknown compression value is not the zlib marker. */
-    tiu_wr32le(buf + ZEHN_HDR, (2u << 8) | 3u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && !img.compressed,
+    ti_wr32le(buf + ZEHN_HDR, (2u << 8) | 3u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && !img.compressed,
        "compression: type 3 with an unknown value is not zlib");
 
     /* The marker only counts in the first reloc. */
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + ZEHN_HDR + 4, 0x00000003u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && !img.compressed,
+    ti_wr32le(buf + ZEHN_HDR + 4, 0x00000003u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && !img.compressed,
        "compression: a marker after reloc 0 does not count");
 }
 
 static void test_prg_zehn(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_prg(4, 1);
 
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK,
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK,
        "prg-zehn: a Zehn right after the stub parses");
-    ok(img.kind == TIU_NDLESS_PRG_ZEHN, "prg-zehn: kind is TIU_NDLESS_PRG_ZEHN");
+    ok(img.kind == TI_NDLESS_PRG_ZEHN, "prg-zehn: kind is TI_NDLESS_PRG_ZEHN");
     ok(img.zehn_offset == 4, "prg-zehn: the header is found at offset 4");
     ok(img.size_bytes == len, "prg-zehn: size_bytes is the whole file");
     ok(img.stored_bytes == len - 4, "prg-zehn: file_size stays Zehn-relative");
@@ -189,48 +189,48 @@ static void test_prg_zehn(void) {
        "prg-zehn: metadata is borrowed from the wrapped image");
 
     len = build_prg(1024, 1);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && img.zehn_offset == 1024,
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && img.zehn_offset == 1024,
        "prg-zehn: a Zehn behind a 1 KiB stub is found");
 
-    len = build_prg(TIU_NDLESS_ZEHN_OFFSET_MAX, 1);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK &&
-       img.zehn_offset == TIU_NDLESS_ZEHN_OFFSET_MAX,
+    len = build_prg(TI_NDLESS_ZEHN_OFFSET_MAX, 1);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK &&
+       img.zehn_offset == TI_NDLESS_ZEHN_OFFSET_MAX,
        "prg-zehn: the last offset inside the 20 KiB window is found");
 
-    len = build_prg(TIU_NDLESS_ZEHN_OFFSET_MAX + 4, 1);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && img.kind == TIU_NDLESS_LEGACY_PRG,
+    len = build_prg(TI_NDLESS_ZEHN_OFFSET_MAX + 4, 1);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && img.kind == TI_NDLESS_LEGACY_PRG,
        "prg-zehn: a Zehn past the 20 KiB window is not scanned, so the PRG is opaque");
 
     /* The pair was found but the header behind it is cut. */
     len = build_prg(4, 0);
-    tiu_wr32le(buf + 4, 0x6e68655au);
-    tiu_wr32le(buf + 8, 1u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 4, 0x6e68655au);
+    ti_wr32le(buf + 8, 1u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "prg-zehn: a pair with no header behind it is refused");
 }
 
 static void test_prg_invalid_zehn(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_prg(4, 1);
 
-    tiu_wr32le(buf + 4 + 24, 0u); /* alloc_size */
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 4 + 24, 0u); /* alloc_size */
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "prg-zehn: invalid fields behind a valid pair are refused");
-    ok(strstr(tiu_error_str(), "alloc_size") != NULL,
+    ok(strstr(ti_error_str(), "alloc_size") != NULL,
        "prg-zehn: the refusal names alloc_size");
 
     len = build_prg(8, 1);
-    tiu_wr32le(buf + 8 + 8, (uint32_t)(len - 8) + 1u); /* file_size, one past the end */
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 8 + 8, (uint32_t)(len - 8) + 1u); /* file_size, one past the end */
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "prg-zehn: file_size past the end of the file is refused");
 }
 
 static void test_legacy_prg(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_prg(4, 0);
 
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK, "legacy PRG: an opaque stub parses");
-    ok(img.kind == TIU_NDLESS_LEGACY_PRG, "legacy PRG: kind is TIU_NDLESS_LEGACY_PRG");
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK, "legacy PRG: an opaque stub parses");
+    ok(img.kind == TI_NDLESS_LEGACY_PRG, "legacy PRG: kind is TI_NDLESS_LEGACY_PRG");
     ok(img.size_bytes == len && img.zehn_offset == 0,
        "legacy PRG: only the file size is known");
     ok(img.stored_bytes == 0 && img.alloc_bytes == 0 && img.entry_offset == 0 &&
@@ -244,14 +244,14 @@ static void test_legacy_prg(void) {
     buf[1] = 'R';
     buf[2] = 'G';
     buf[3] = '\0';
-    ok(tiu_ndless_parse(buf, 4, &img) == TIU_E_FORMAT,
+    ok(ti_ndless_parse(buf, 4, &img) == TI_E_FORMAT,
        "legacy PRG: a 4-byte PRG with nothing behind it is refused");
 }
 
 /* ---- truncation --------------------------------------------------------- */
 
 static void test_truncation(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len, cut;
     int refused, messaged;
 
@@ -259,8 +259,8 @@ static void test_truncation(void) {
     refused = 1;
     messaged = 1;
     for (cut = 0; cut < len; cut++) {
-        if (tiu_ndless_parse(buf, cut, &img) != TIU_E_FORMAT) refused = 0;
-        else if (tiu_error_str()[0] == '\0') messaged = 0;
+        if (ti_ndless_parse(buf, cut, &img) != TI_E_FORMAT) refused = 0;
+        else if (ti_error_str()[0] == '\0') messaged = 0;
     }
     ok(refused, "truncation: every cut of a bare plain Zehn is refused");
     ok(messaged, "truncation: every refusal of a bare plain Zehn carries a message");
@@ -268,20 +268,20 @@ static void test_truncation(void) {
     len = build_zehn(buf, 1);
     refused = 1;
     for (cut = 0; cut < len; cut++) {
-        if (tiu_ndless_parse(buf, cut, &img) != TIU_E_FORMAT) refused = 0;
+        if (ti_ndless_parse(buf, cut, &img) != TI_E_FORMAT) refused = 0;
     }
     ok(refused, "truncation: every cut of a bare compressed Zehn is refused");
 
     len = build_prg(8, 1);
     refused = 1;
     for (cut = 0; cut < len; cut++) {
-        int rc = tiu_ndless_parse(buf, cut, &img);
-        if (rc == TIU_OK) {
+        int rc = ti_ndless_parse(buf, cut, &img);
+        if (rc == TI_OK) {
             /* A stub whose Zehn is cut away is a legacy program: that is a real
                format, so it may succeed, but nothing may be half-read. */
-            if (img.kind != TIU_NDLESS_LEGACY_PRG || img.stored_bytes != 0 ||
+            if (img.kind != TI_NDLESS_LEGACY_PRG || img.stored_bytes != 0 ||
                 img.name.ptr != NULL) refused = 0;
-        } else if (tiu_error_str()[0] == '\0') {
+        } else if (ti_error_str()[0] == '\0') {
             refused = 0;
         }
     }
@@ -291,139 +291,139 @@ static void test_truncation(void) {
 /* ---- hostile headers ---------------------------------------------------- */
 
 static void test_hostile_counts(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len;
 
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 12, 0xFFFFFFFFu);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT &&
-       strstr(tiu_error_str(), "relocation") != NULL,
+    ti_wr32le(buf + 12, 0xFFFFFFFFu);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT &&
+       strstr(ti_error_str(), "relocation") != NULL,
        "hostile counts: 4G relocations are refused");
 
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 16, 0xFFFFFFFFu);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT &&
-       strstr(tiu_error_str(), "flag") != NULL,
+    ti_wr32le(buf + 16, 0xFFFFFFFFu);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT &&
+       strstr(ti_error_str(), "flag") != NULL,
        "hostile counts: 4G flags are refused");
 
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 20, 0xFFFFFFFFu);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT &&
-       strstr(tiu_error_str(), "extra_size") != NULL,
+    ti_wr32le(buf + 20, 0xFFFFFFFFu);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT &&
+       strstr(ti_error_str(), "extra_size") != NULL,
        "hostile counts: 4G bytes of extra data are refused");
 
     /* All three at once: their sum must not wrap into something plausible. */
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 12, 0xFFFFFFFFu);
-    tiu_wr32le(buf + 16, 0xFFFFFFFFu);
-    tiu_wr32le(buf + 20, 0xFFFFFFFFu);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 12, 0xFFFFFFFFu);
+    ti_wr32le(buf + 16, 0xFFFFFFFFu);
+    ti_wr32le(buf + 20, 0xFFFFFFFFu);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "hostile counts: all three at 4G still fail cleanly");
 
     /* A file_size that would make every table fit if it were believed. */
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 8, 0xFFFFFFFFu);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT &&
-       strstr(tiu_error_str(), "file_size") != NULL,
+    ti_wr32le(buf + 8, 0xFFFFFFFFu);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT &&
+       strstr(ti_error_str(), "file_size") != NULL,
        "hostile counts: a 4G file_size is refused");
 }
 
 static void test_bad_headers(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len;
     int rc;
 
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 24, (uint32_t)len - 1u); /* alloc_size */
-    rc = tiu_ndless_parse(buf, len, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "alloc_size") != NULL,
+    ti_wr32le(buf + 24, (uint32_t)len - 1u); /* alloc_size */
+    rc = ti_ndless_parse(buf, len, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "alloc_size") != NULL,
        "bad header: alloc_size below file_size is refused");
 
     len = build_zehn(buf, 1);
-    tiu_wr32le(buf + 24, (uint32_t)len); /* compressed, no zero-fill at all */
-    rc = tiu_ndless_parse(buf, len, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "compressed") != NULL,
+    ti_wr32le(buf + 24, (uint32_t)len); /* compressed, no zero-fill at all */
+    rc = ti_ndless_parse(buf, len, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "compressed") != NULL,
        "bad header: a compressed image needs alloc_size above file_size");
 
     /* entry_offset: the last executable byte is fine, the next one is not. */
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 28, (uint32_t)len + 64u - (uint32_t)EXEC_OFF - 1u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK,
+    ti_wr32le(buf + 28, (uint32_t)len + 64u - (uint32_t)EXEC_OFF - 1u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK,
        "bad header: entry_offset at the last executable byte is accepted");
 
-    tiu_wr32le(buf + 28, (uint32_t)len + 64u - (uint32_t)EXEC_OFF);
-    rc = tiu_ndless_parse(buf, len, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "entry_offset") != NULL,
+    ti_wr32le(buf + 28, (uint32_t)len + 64u - (uint32_t)EXEC_OFF);
+    rc = ti_ndless_parse(buf, len, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "entry_offset") != NULL,
        "bad header: entry_offset one past the executable is refused");
 
-    tiu_wr32le(buf + 28, 0xFFFFFFFFu);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 28, 0xFFFFFFFFu);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "bad header: a 4G entry_offset is refused");
 
     /* An empty executable cannot hold an entry point, and the check must not
        underflow alloc_size - exec_offset. */
     len = build_prg(4, 1);
-    tiu_wr32le(buf + 4 + 8, (uint32_t)EXEC_OFF); /* file_size = tables only */
-    tiu_wr32le(buf + 4 + 24, (uint32_t)EXEC_OFF); /* alloc_size the same */
-    tiu_wr32le(buf + 4 + 28, 0u);
-    rc = tiu_ndless_parse(buf, len, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "empty") != NULL,
+    ti_wr32le(buf + 4 + 8, (uint32_t)EXEC_OFF); /* file_size = tables only */
+    ti_wr32le(buf + 4 + 24, (uint32_t)EXEC_OFF); /* alloc_size the same */
+    ti_wr32le(buf + 4 + 28, 0u);
+    rc = ti_ndless_parse(buf, len, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "empty") != NULL,
        "bad header: an executable that alloc_size leaves empty is refused");
 
     /* Unsupported versions, in a bare and a wrapped container. */
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 4, 2u);
-    rc = tiu_ndless_parse(buf, len, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "version") != NULL,
+    ti_wr32le(buf + 4, 2u);
+    rc = ti_ndless_parse(buf, len, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "version") != NULL,
        "bad header: version 2 is refused");
 
-    tiu_wr32le(buf + 4, 0u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 4, 0u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "bad header: version 0 is refused");
 
     len = build_prg(4, 1);
-    tiu_wr32le(buf + 4 + 4, 2u); /* the pair no longer matches version 1 */
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && img.kind == TIU_NDLESS_LEGACY_PRG,
+    ti_wr32le(buf + 4 + 4, 2u); /* the pair no longer matches version 1 */
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && img.kind == TI_NDLESS_LEGACY_PRG,
        "bad header: a wrapped version 2 is not a Zehn pair, so the PRG is opaque");
 
     /* file_size past the input, then too small to hold its own header. */
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + 8, (uint32_t)len + 1u);
-    rc = tiu_ndless_parse(buf, len, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "file_size") != NULL,
+    ti_wr32le(buf + 8, (uint32_t)len + 1u);
+    rc = ti_ndless_parse(buf, len, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "file_size") != NULL,
        "bad header: file_size past the input is refused");
 
-    tiu_wr32le(buf + 8, 16u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf + 8, 16u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_E_FORMAT,
        "bad header: file_size under its own header is refused");
 
     /* A bare Zehn owns the whole file; one extra byte breaks that. */
     len = build_zehn(buf, 0);
-    rc = tiu_ndless_parse(buf, len + 1, &img);
-    ok(rc == TIU_E_FORMAT && strstr(tiu_error_str(), "bare") != NULL,
+    rc = ti_ndless_parse(buf, len + 1, &img);
+    ok(rc == TI_E_FORMAT && strstr(ti_error_str(), "bare") != NULL,
        "bad header: a bare Zehn must account for every byte");
 }
 
 static void test_flag_edges(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
     size_t len = build_zehn(buf, 0);
 
     /* An offset equal to extra_size has no byte to point at. */
-    tiu_wr32le(buf + FLAGS_OFF, (uint32_t)(EXTRA_BYTES << 8) | 8u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && img.name.ptr == NULL,
+    ti_wr32le(buf + FLAGS_OFF, (uint32_t)(EXTRA_BYTES << 8) | 8u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && img.name.ptr == NULL,
        "flags: a name offset at extra_size reports no string");
 
     len = build_zehn(buf, 0);
-    tiu_wr32le(buf + FLAGS_OFF, (0xFFFFFFu << 8) | 8u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && img.name.ptr == NULL,
+    ti_wr32le(buf + FLAGS_OFF, (0xFFFFFFu << 8) | 8u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && img.name.ptr == NULL,
        "flags: a name offset far outside the extra data reports no string");
 
     /* Remove the last NUL and point the name flag at the run: the length must
        stop at extra_size instead of reading on. */
     len = build_zehn(buf, 0);
     buf[EXTRA_OFF + EXTRA_BYTES - 1u] = 'x';
-    tiu_wr32le(buf + FLAGS_OFF, (OFF_NOTICE << 8) | 8u);
-    ok(tiu_ndless_parse(buf, len, &img) == TIU_OK && img.name.ptr != NULL &&
+    ti_wr32le(buf + FLAGS_OFF, (OFF_NOTICE << 8) | 8u);
+    ok(ti_ndless_parse(buf, len, &img) == TI_OK && img.name.ptr != NULL &&
        img.name.len == EXTRA_BYTES - OFF_NOTICE &&
        memcmp(img.name.ptr, "no warrantyx", 12) == 0,
        "flags: an unterminated string stops at extra_size");
@@ -432,14 +432,14 @@ static void test_flag_edges(void) {
 /* ---- everything else ---------------------------------------------------- */
 
 static void test_rejections(void) {
-    tiu_ndless_image img;
+    ti_ndless_image img;
 
     memset(buf, 0x5A, 128);
     buf[0] = 'P';
     buf[1] = 'K';
     buf[2] = 0x03;
     buf[3] = 0x04;
-    ok(tiu_ndless_parse(buf, 128, &img) == TIU_E_FORMAT,
+    ok(ti_ndless_parse(buf, 128, &img) == TI_E_FORMAT,
        "reject: a ZIP document is not a native program");
 
     memset(buf, 0x5A, 128);
@@ -447,27 +447,27 @@ static void test_rejections(void) {
     buf[1] = 'E';
     buf[2] = 'L';
     buf[3] = 'F';
-    ok(tiu_ndless_parse(buf, 128, &img) == TIU_E_FORMAT,
+    ok(ti_ndless_parse(buf, 128, &img) == TI_E_FORMAT,
        "reject: an ELF is not a native program");
 
     memset(buf, 0x5A, 128);
     memcpy(buf, "bFLT", 4);
-    ok(tiu_ndless_parse(buf, 128, &img) == TIU_E_FORMAT,
+    ok(ti_ndless_parse(buf, 128, &img) == TI_E_FORMAT,
        "reject: a bFLT image is neither Zehn nor PRG");
 
     memset(buf, 0x5A, 128);
-    ok(tiu_ndless_parse(buf, 128, &img) == TIU_E_FORMAT,
+    ok(ti_ndless_parse(buf, 128, &img) == TI_E_FORMAT,
        "reject: arbitrary bytes are refused");
 
     memset(buf, 0, 128);
-    tiu_wr32le(buf, 0x6e68655au);
-    ok(tiu_ndless_parse(buf, 4, &img) == TIU_E_FORMAT, "reject: a bare 4-byte Zehn magic");
-    ok(tiu_ndless_parse(buf, 31, &img) == TIU_E_FORMAT,
+    ti_wr32le(buf, 0x6e68655au);
+    ok(ti_ndless_parse(buf, 4, &img) == TI_E_FORMAT, "reject: a bare 4-byte Zehn magic");
+    ok(ti_ndless_parse(buf, 31, &img) == TI_E_FORMAT,
        "reject: one byte short of a Zehn header");
-    ok(tiu_ndless_parse(buf, 3, &img) == TIU_E_FORMAT, "reject: three bytes");
-    ok(tiu_ndless_parse(buf, 0, &img) == TIU_E_FORMAT, "reject: an empty input");
-    ok(tiu_ndless_parse(NULL, 128, &img) == TIU_E_FORMAT, "reject: NULL input bytes");
-    ok(tiu_ndless_parse(buf, 128, NULL) == TIU_E_FORMAT, "reject: no result structure");
+    ok(ti_ndless_parse(buf, 3, &img) == TI_E_FORMAT, "reject: three bytes");
+    ok(ti_ndless_parse(buf, 0, &img) == TI_E_FORMAT, "reject: an empty input");
+    ok(ti_ndless_parse(NULL, 128, &img) == TI_E_FORMAT, "reject: NULL input bytes");
+    ok(ti_ndless_parse(buf, 128, NULL) == TI_E_FORMAT, "reject: no result structure");
 }
 
 int main(void) {

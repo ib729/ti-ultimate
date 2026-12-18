@@ -28,23 +28,23 @@ static int bad(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputs("\nusage: ti dev put FILE [PATH] [-f] [--no-verify] [-o PATH]\n", stderr);
-    return TIU_E_USAGE;
+    return TI_E_USAGE;
 }
 
-static int dev_open(tiu_session **out) {
-    char detail[TIU_ERRMSG];
-    int rc = tiu_session_open(out);
-    if (rc == TIU_OK) return TIU_OK;
-    snprintf(detail, sizeof detail, "%s", tiu_err.msg[0] ? tiu_err.msg : "no device");
-    tiu_error_set(TIU_E_DEVICE, "no calculator on the usb transport: %s", detail);
-    return TIU_E_DEVICE;
+static int dev_open(ti_session **out) {
+    char detail[TI_ERRMSG];
+    int rc = ti_session_open(out);
+    if (rc == TI_OK) return TI_OK;
+    snprintf(detail, sizeof detail, "%s", ti_err.msg[0] ? ti_err.msg : "no device");
+    ti_error_set(TI_E_DEVICE, "no calculator on the usb transport: %s", detail);
+    return TI_E_DEVICE;
 }
 
 static bool is_stdin(const char *p) { return p && !strcmp(p, "-"); }
 
 /* Keep the link layer's own words when it has any. */
 static void copy_detail(char *dst, size_t cap, const char *fallback) {
-    snprintf(dst, cap, "%s", tiu_err.msg[0] ? tiu_err.msg : fallback);
+    snprintf(dst, cap, "%s", ti_err.msg[0] ? ti_err.msg : fallback);
 }
 
 /* Local-then-device order: the device path may be positional or -o, never both. */
@@ -92,7 +92,7 @@ static int put_parse(int argc, char **argv, put_args *a) {
         npos++;
     }
     if (!a->local) return bad("missing file to send");
-    return TIU_OK;
+    return TI_OK;
 }
 
 /* Fill buf with the device path, joining the local file name when it ends in '/'. */
@@ -102,7 +102,7 @@ static int resolve_dst(const char *given, const char *local, char *buf, size_t c
 
     if (!given) {
         if (is_stdin(local)) return bad("destination required when reading stdin: pass -o PATH");
-        base = tiu_basename(local);
+        base = ti_basename(local);
         if (!base[0]) return bad("cannot derive a device path from %s: pass -o PATH", local);
         if (strlen(base) + 2 > cap) return bad("device path too long");
         snprintf(buf, cap, "/%s", base);
@@ -112,14 +112,14 @@ static int resolve_dst(const char *given, const char *local, char *buf, size_t c
         snprintf(buf, cap, "%s", given);
     }
     n = strlen(buf);
-    if (buf[n - 1] != '/') return TIU_OK;
+    if (buf[n - 1] != '/') return TI_OK;
     if (is_stdin(local)) return bad("%s names a directory: give the full device path", buf);
-    base = tiu_basename(local);
+    base = ti_basename(local);
     bn = strlen(base);
     if (!bn) return bad("%s names a directory: give the full device path", buf);
     if (n + bn >= cap) return bad("device path too long");
     memcpy(buf + n, base, bn + 1);
-    return TIU_OK;
+    return TI_OK;
 }
 
 static bool read_yes(void) {
@@ -128,12 +128,12 @@ static bool read_yes(void) {
     return line[0] == 'y' || line[0] == 'Y';
 }
 
-int tiu_cmd_dev_put(int argc, char **argv) {
+int ti_cmd_dev_put(int argc, char **argv) {
     put_args a;
-    tiu_session *s = NULL;
-    tiu_buf data, back;
-    tiu_dev_entry entry;
-    tiu_json j;
+    ti_session *s = NULL;
+    ti_buf data, back;
+    ti_dev_entry entry;
+    ti_json j;
     char dstbuf[PATH_CAP];
     const char *dst;
     char size[32];
@@ -142,118 +142,118 @@ int tiu_cmd_dev_put(int argc, char **argv) {
     int rc;
 
     rc = put_parse(argc, argv, &a);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
     rc = resolve_dst(a.dst, a.local, dstbuf, sizeof dstbuf);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
     dst = dstbuf;
 
     if (!is_stdin(a.local)) {
         if (stat(a.local, &st) != 0) {
-            tiu_error_set(TIU_E_IO, "cannot read %s: %s", a.local, strerror(errno));
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "cannot read %s: %s", a.local, strerror(errno));
+            return TI_E_IO;
         }
         if (S_ISDIR(st.st_mode)) {
-            tiu_error_set(TIU_E_IO, "%s is a directory", a.local);
-            return TIU_E_IO;
+            ti_error_set(TI_E_IO, "%s is a directory", a.local);
+            return TI_E_IO;
         }
     }
 
     rc = dev_open(&s);
-    if (rc != TIU_OK) return rc;
+    if (rc != TI_OK) return rc;
 
     memset(&entry, 0, sizeof entry);
-    if (tiu_fs_attr(s, dst, &entry) == TIU_OK) exists = true;
-    if (exists && !tiu_g.dry_run && !a.force) {
+    if (ti_fs_attr(s, dst, &entry) == TI_OK) exists = true;
+    if (exists && !ti_g.dry_run && !a.force) {
         if (!isatty(STDIN_FILENO)) {
-            tiu_session_close(s);
+            ti_session_close(s);
             return bad("%s exists on the device: pass -f to overwrite it", dst);
         }
         fprintf(stderr, "ti: %s exists: overwrite? [y/N] ", dst);
         fflush(stderr);
         if (!read_yes()) {
             fprintf(stderr, "ti: skipped %s\n", dst);
-            tiu_session_close(s);
-            return TIU_OK;
+            ti_session_close(s);
+            return TI_OK;
         }
     }
 
-    tiu_buf_init(&data);
-    if (is_stdin(a.local)) rc = tiu_buf_read_stdin(&data);
-    else rc = tiu_buf_read_file(a.local, &data);
-    if (rc != TIU_OK) {
-        tiu_session_close(s);
-        tiu_buf_free(&data);
+    ti_buf_init(&data);
+    if (is_stdin(a.local)) rc = ti_buf_read_stdin(&data);
+    else rc = ti_buf_read_file(a.local, &data);
+    if (rc != TI_OK) {
+        ti_session_close(s);
+        ti_buf_free(&data);
         return rc;
     }
-    tiu_fmt_size(size, sizeof size, data.len);
+    ti_fmt_size(size, sizeof size, data.len);
 
     if (exists) {
-        fprintf(stderr, "ti: %s %s\n", tiu_g.dry_run ? "would destroy" : "destroying", dst);
+        fprintf(stderr, "ti: %s %s\n", ti_g.dry_run ? "would destroy" : "destroying", dst);
     }
-    if (tiu_g.dry_run) {
+    if (ti_g.dry_run) {
         fprintf(stderr, "ti: would write %s to %s (%s)\n",
                 is_stdin(a.local) ? "stdin" : a.local, dst, size);
-        tiu_session_close(s);
+        ti_session_close(s);
         goto report;
     }
 
-    tiu_progress("put %s -> %s (%s)", is_stdin(a.local) ? "stdin" : a.local, dst, size);
-    rc = tiu_fs_put(s, dst, data.data, data.len);
-    if (rc != TIU_OK) {
-        char detail[TIU_ERRMSG];
+    ti_progress("put %s -> %s (%s)", is_stdin(a.local) ? "stdin" : a.local, dst, size);
+    rc = ti_fs_put(s, dst, data.data, data.len);
+    if (rc != TI_OK) {
+        char detail[TI_ERRMSG];
         copy_detail(detail, sizeof detail, "request rejected");
-        tiu_session_close(s);
-        tiu_buf_free(&data);
-        tiu_error_set(TIU_E_DEVICE, "cannot write %s: %s", dst, detail);
-        return TIU_E_DEVICE;
+        ti_session_close(s);
+        ti_buf_free(&data);
+        ti_error_set(TI_E_DEVICE, "cannot write %s: %s", dst, detail);
+        return TI_E_DEVICE;
     }
 
     /* Never trust the write: read it back and compare byte for byte. */
     if (!a.no_verify) {
-        tiu_buf_init(&back);
-        rc = tiu_fs_get(s, dst, &back);
-        if (rc != TIU_OK) {
-            char detail[TIU_ERRMSG];
+        ti_buf_init(&back);
+        rc = ti_fs_get(s, dst, &back);
+        if (rc != TI_OK) {
+            char detail[TI_ERRMSG];
             copy_detail(detail, sizeof detail, "request rejected");
-            tiu_session_close(s);
-            tiu_buf_free(&back);
-            tiu_buf_free(&data);
-            tiu_error_set(TIU_E_DEVICE, "cannot read %s back for verification: %s", dst, detail);
-            return TIU_E_DEVICE;
+            ti_session_close(s);
+            ti_buf_free(&back);
+            ti_buf_free(&data);
+            ti_error_set(TI_E_DEVICE, "cannot read %s back for verification: %s", dst, detail);
+            return TI_E_DEVICE;
         }
         if (back.len != data.len || (data.len && memcmp(back.data, data.data, data.len) != 0)) {
-            tiu_session_close(s);
-            tiu_buf_free(&back);
-            tiu_buf_free(&data);
-            tiu_error_set(TIU_E_DEVICE,
+            ti_session_close(s);
+            ti_buf_free(&back);
+            ti_buf_free(&data);
+            ti_error_set(TI_E_DEVICE,
                           "verification failed: %s holds a different file after the write", dst);
-            return TIU_E_DEVICE;
+            return TI_E_DEVICE;
         }
-        tiu_buf_free(&back);
+        ti_buf_free(&back);
         verified = true;
-        tiu_progress("verified %s (%s)", dst, size);
+        ti_progress("verified %s (%s)", dst, size);
     }
-    tiu_session_close(s);
+    ti_session_close(s);
     s = NULL;
 
 report:
-    if (tiu_g.json) {
-        tiu_json_init(&j);
-        tiu_json_obj_open(&j);
-        tiu_json_key(&j, "source");
-        tiu_json_str(&j, is_stdin(a.local) ? "-" : a.local);
-        tiu_json_key(&j, "path");
-        tiu_json_str(&j, dst);
-        tiu_json_key(&j, "bytes");
-        tiu_json_uint(&j, data.len);
-        tiu_json_key(&j, "verified");
-        tiu_json_bool(&j, verified);
-        tiu_json_key(&j, "dry_run");
-        tiu_json_bool(&j, tiu_g.dry_run);
-        tiu_json_obj_close(&j);
-        printf("%s\n", tiu_json_text(&j));
-        tiu_json_free(&j);
+    if (ti_g.json) {
+        ti_json_init(&j);
+        ti_json_obj_open(&j);
+        ti_json_key(&j, "source");
+        ti_json_str(&j, is_stdin(a.local) ? "-" : a.local);
+        ti_json_key(&j, "path");
+        ti_json_str(&j, dst);
+        ti_json_key(&j, "bytes");
+        ti_json_uint(&j, data.len);
+        ti_json_key(&j, "verified");
+        ti_json_bool(&j, verified);
+        ti_json_key(&j, "dry_run");
+        ti_json_bool(&j, ti_g.dry_run);
+        ti_json_obj_close(&j);
+        printf("%s\n", ti_json_text(&j));
+        ti_json_free(&j);
     }
-    tiu_buf_free(&data);
-    return TIU_OK;
+    ti_buf_free(&data);
+    return TI_OK;
 }

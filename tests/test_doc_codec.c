@@ -239,7 +239,7 @@ static void test_round_trip(int line) {
     /* encode: the stream opens with the wire header and is smaller than the
        XML, whose closing tags it replaced with two-byte pairs. */
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)stream_path;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     stream = read_path(stream_path, &stream_len);
     CHECK(stream != NULL);
@@ -248,7 +248,7 @@ static void test_round_trip(int line) {
 
     /* decode: exactly the document the verb was given, byte for byte. */
     argv[0] = (char *)stream_path; argv[1] = (char *)"-o"; argv[2] = (char *)back_path;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     back = read_path(back_path, &back_len);
     CHECK(back != NULL && back_len == sizeof DOC - 1 && memcmp(back, DOC, back_len) == 0);
@@ -256,7 +256,7 @@ static void test_round_trip(int line) {
     /* encode the decoded document: the same stream again, so the round trip
        has a fixed point and re-encoded entries stay comparable. */
     argv[0] = (char *)back_path; argv[1] = (char *)"-o"; argv[2] = (char *)again_path;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     again = read_path(again_path, &again_len);
     CHECK(again != NULL && again_len == stream_len && memcmp(again, stream, stream_len) == 0);
@@ -277,19 +277,19 @@ static void test_known_bytes(int line) {
 
     CHECK(spill(doc_path, SMALL_XML, sizeof SMALL_XML - 1) == 0);
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)stream_path;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     CHECK(file_is(stream_path, SMALL_STREAM, sizeof SMALL_STREAM - 1));
 
     argv[0] = (char *)stream_path; argv[1] = (char *)"-o"; argv[2] = (char *)out1;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     CHECK(file_is(out1, SMALL_XML, sizeof SMALL_XML - 1));
 
     /* A stream built by hand, not by the encoder: the close pair form. */
     CHECK(spill(hand_path, HAND_STREAM, sizeof HAND_STREAM) == 0);
     argv[0] = (char *)hand_path; argv[1] = (char *)"-o"; argv[2] = (char *)out2;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     CHECK(file_is(out2, HAND_XML, sizeof HAND_XML - 1));
 
@@ -297,7 +297,7 @@ static void test_known_bytes(int line) {
        as intended behaviour rather than corruption. */
     CHECK(spill(doc_path, BOM_XML, sizeof BOM_XML - 1) == 0);
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)out3;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     free(out); free(err);
     CHECK(file_is(out3, SMALL_STREAM, sizeof SMALL_STREAM - 1));
 }
@@ -311,14 +311,14 @@ static void test_streams_io(int line) {
 
     CHECK(spill(stream_path, SMALL_STREAM, sizeof SMALL_STREAM - 1) == 0);
     argv[0] = (char *)"-"; argv[1] = (char *)"-o"; argv[2] = (char *)out1;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, SMALL_STREAM, sizeof SMALL_STREAM - 1,
-                  &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, SMALL_STREAM, sizeof SMALL_STREAM - 1,
+                  &out, &err) == TI_OK);
     free(out); free(err);
     CHECK(file_is(out1, SMALL_XML, sizeof SMALL_XML - 1));
 
     CHECK(spill(doc_path, SMALL_XML, sizeof SMALL_XML - 1) == 0);
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)"-";
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_OK);
     CHECK(out != NULL && strcmp(out, SMALL_STREAM) == 0);
     free(out); free(err);
 
@@ -327,7 +327,7 @@ static void test_streams_io(int line) {
        (here absent, so the read fails as I/O, not as an unknown option). */
     argv[0] = (char *)"--"; argv[1] = (char *)doc_path; argv[2] = (char *)"-o";
     argv[3] = (char *)out2;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 4, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_encode, 4, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
     CHECK(!file_exists(out2));
 
@@ -337,14 +337,14 @@ static void test_streams_io(int line) {
         /* A dash-named operand after -- is read as a file, not parsed as an
            option; here it is absent, so the read fails as I/O. */
         argv[0] = flag; argv[1] = (char *)"--"; argv[2] = (char *)"-absent";
-        CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_IO);
+        CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_IO);
         free(out); free(err);
         CHECK(!file_exists(out3));
 
         /* The same spelling, pointing at a real stream, must succeed. */
         CHECK(spill(stream_path, SMALL_STREAM, sizeof SMALL_STREAM - 1) == 0);
         argv[0] = flag; argv[1] = (char *)stream_path;
-        CHECK(run_cmd(tiu_cmd_doc_decode, 2, argv, NULL, 0, &out, &err) == TIU_OK);
+        CHECK(run_cmd(ti_cmd_doc_decode, 2, argv, NULL, 0, &out, &err) == TI_OK);
         free(out); free(err);
         CHECK(file_is(out3, SMALL_XML, sizeof SMALL_XML - 1));
     }
@@ -369,13 +369,13 @@ static void test_malformed_decode(int line) {
     /* An empty input is a format error, not a usage error. */
     CHECK(spill(in_path, "", 0) == 0);
     argv[0] = (char *)in_path; argv[1] = (char *)"-o"; argv[2] = (char *)out_path;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(!file_exists(out_path));
 
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK(spill(in_path, bad[i], strlen(bad[i])) == 0);
-        CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+        CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
         free(out); free(err);
     }
 
@@ -385,7 +385,7 @@ static void test_malformed_decode(int line) {
     for (cut = 0; cut < (int)sizeof SMALL_STREAM - 1; cut++) {
         uint8_t *got;
         CHECK(spill(in_path, SMALL_STREAM, (size_t)cut) == 0);
-        CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+        CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
         got = read_path(out_path, &got_len);
         CHECK(got == NULL);            /* no output was published */
         free(got);
@@ -397,7 +397,7 @@ static void test_malformed_decode(int line) {
     CHECK(spill(keep_path, "KEEP", 4) == 0);
     argv[0] = (char *)in_path; argv[1] = (char *)"-o"; argv[2] = (char *)keep_path;
     argv[3] = (char *)"-f";
-    CHECK(run_cmd(tiu_cmd_doc_decode, 4, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_decode, 4, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(file_is(keep_path, "KEEP", 4));
 }
@@ -424,13 +424,13 @@ static void test_malformed_encode(int line) {
 
     CHECK(spill(in_path, "", 0) == 0);
     argv[0] = (char *)in_path; argv[1] = (char *)"-o"; argv[2] = (char *)out_path;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(!file_exists(out_path));
 
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK(spill(in_path, bad[i], strlen(bad[i])) == 0);
-        CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+        CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
         free(out); free(err);
     }
 
@@ -439,7 +439,7 @@ static void test_malformed_encode(int line) {
     CHECK(spill(keep_path, "KEEP", 4) == 0);
     argv[0] = (char *)in_path; argv[1] = (char *)"-o"; argv[2] = (char *)keep_path;
     argv[3] = (char *)"-f";
-    CHECK(run_cmd(tiu_cmd_doc_encode, 4, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_encode, 4, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(file_is(keep_path, "KEEP", 4));
 }
@@ -457,26 +457,26 @@ static void test_wrong_input(int line) {
     CHECK(spill(zip_path, ZIP_BYTES, sizeof ZIP_BYTES) == 0);
 
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)out_path;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(!file_exists(out_path));
 
     argv[0] = (char *)stream_path;
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(!file_exists(out_path));
 
     argv[0] = (char *)zip_path;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
     free(out); free(err);
     CHECK(!file_exists(out_path));
 
     if (access(FIXTURE, R_OK) == 0) {
         argv[0] = (char *)FIXTURE; argv[1] = (char *)"-o"; argv[2] = (char *)out_path;
-        CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+        CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
         free(out); free(err);
         CHECK(!file_exists(out_path));
-        CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_E_FORMAT);
+        CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_E_FORMAT);
         free(out); free(err);
         CHECK(!file_exists(out_path));
     }
@@ -489,51 +489,51 @@ static void test_args(int line) {
     char *out = NULL, *err = NULL;
     char *argv[6];
 
-    CHECK(run_cmd(tiu_cmd_doc_decode, 0, NULL, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_decode, 0, NULL, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     argv[0] = (char *)doc_path;                                    /* no -o */
-    CHECK(run_cmd(tiu_cmd_doc_encode, 1, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_encode, 1, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     argv[0] = (char *)"-o"; argv[1] = (char *)out_path;            /* no input */
-    CHECK(run_cmd(tiu_cmd_doc_decode, 2, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_decode, 2, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     argv[0] = (char *)doc_path; argv[1] = (char *)"two";           /* two positionals */
-    CHECK(run_cmd(tiu_cmd_doc_encode, 2, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_encode, 2, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o";            /* -o without a value */
-    CHECK(run_cmd(tiu_cmd_doc_decode, 2, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_decode, 2, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     argv[0] = (char *)doc_path; argv[1] = (char *)"--output=";     /* empty output path */
-    CHECK(run_cmd(tiu_cmd_doc_encode, 2, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_encode, 2, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)out_path;
     argv[3] = (char *)"-x";                                        /* unknown option */
-    CHECK(run_cmd(tiu_cmd_doc_decode, 4, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_decode, 4, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 
     /* A missing input is an I/O error, and it must not create the output. */
     argv[0] = (char *)absent; argv[1] = (char *)"-o"; argv[2] = (char *)fresh_path;
-    CHECK(run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TIU_E_IO);
+    CHECK(run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err) == TI_E_IO);
     free(out); free(err);
     CHECK(!file_exists(fresh_path));
 
     /* An unwritable destination is an I/O error too. */
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o";
     argv[2] = (char *)"/tmp/ti-doc-codec-no-such-dir/x";
-    CHECK(run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TIU_E_IO);
+    CHECK(run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err) == TI_E_IO);
     free(out); free(err);
 
     /* --json with stdout is refused before any I/O: the missing input file is
        never opened, which is why this is a usage error and not an I/O one. */
     argv[0] = (char *)absent; argv[1] = (char *)"--json"; argv[2] = (char *)"-o";
     argv[3] = (char *)"-";
-    CHECK(run_cmd(tiu_cmd_doc_decode, 4, argv, NULL, 0, &out, &err) == TIU_E_USAGE);
+    CHECK(run_cmd(ti_cmd_doc_decode, 4, argv, NULL, 0, &out, &err) == TI_E_USAGE);
     free(out); free(err);
 }
 
@@ -544,36 +544,36 @@ static void test_write_policy(int line) {
     char *out = NULL, *err = NULL;
     char *argv[4];
     int rc;
-    bool saved_dry = tiu_g.dry_run;
+    bool saved_dry = ti_g.dry_run;
 
     CHECK(spill(doc_path, SMALL_XML, sizeof SMALL_XML - 1) == 0);
     CHECK(spill(keep_path, "KEEP", 4) == 0);
 
     /* An existing destination is refused without -f, and kept. */
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)keep_path;
-    rc = run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err);
-    CHECK(rc == TIU_E_USAGE);
-    CHECK(strstr(tiu_err.msg, "pass -f") != NULL);
+    rc = run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err);
+    CHECK(rc == TI_E_USAGE);
+    CHECK(strstr(ti_err.msg, "pass -f") != NULL);
     free(out); free(err);
     CHECK(file_is(keep_path, "KEEP", 4));
 
     /* With -f it is replaced, and the replacement is announced on stderr
        before it happens. */
     argv[3] = (char *)"-f";
-    CHECK(run_cmd(tiu_cmd_doc_encode, 4, argv, NULL, 0, &out, &err) == TIU_OK);
+    CHECK(run_cmd(ti_cmd_doc_encode, 4, argv, NULL, 0, &out, &err) == TI_OK);
     free(out);
     CHECK(err != NULL && strstr(err, "replacing") != NULL && strstr(err, keep_path) != NULL);
     free(err);
     CHECK(file_is(keep_path, SMALL_STREAM, sizeof SMALL_STREAM - 1));
 
     /* -n reports the write it would have done and creates nothing. */
-    tiu_g.dry_run = true;
+    ti_g.dry_run = true;
     argv[0] = (char *)doc_path; argv[1] = (char *)"-o"; argv[2] = (char *)fresh_path;
-    rc = run_cmd(tiu_cmd_doc_encode, 3, argv, NULL, 0, &out, &err);
-    CHECK(rc == TIU_OK);
+    rc = run_cmd(ti_cmd_doc_encode, 3, argv, NULL, 0, &out, &err);
+    CHECK(rc == TI_OK);
     free(out); free(err);
     CHECK(!file_exists(fresh_path));
-    tiu_g.dry_run = saved_dry;
+    ti_g.dry_run = saved_dry;
 }
 
 /* --json emits one document describing the file and its byte count, and only
@@ -584,7 +584,7 @@ static void test_json(int line) {
     char *argv[4];
     char want[256];
     int rc;
-    bool saved_json = tiu_g.json;
+    bool saved_json = ti_g.json;
 
     CHECK(spill(doc_path, SMALL_XML, sizeof SMALL_XML - 1) == 0);
 
@@ -594,31 +594,31 @@ static void test_json(int line) {
              doc_path, out1, sizeof SMALL_STREAM - 1);
     argv[0] = (char *)"--json"; argv[1] = (char *)doc_path; argv[2] = (char *)"-o";
     argv[3] = (char *)out1;
-    rc = run_cmd(tiu_cmd_doc_encode, 4, argv, NULL, 0, &out, &err);
-    CHECK(rc == TIU_OK);
+    rc = run_cmd(ti_cmd_doc_encode, 4, argv, NULL, 0, &out, &err);
+    CHECK(rc == TI_OK);
     CHECK(out != NULL && strcmp(out, want) == 0);
     free(out); free(err);
-    tiu_g.json = saved_json;
+    ti_g.json = saved_json;
 
-    /* The global form reaches the verb through tiu_g.json; the decode input is
+    /* The global form reaches the verb through ti_g.json; the decode input is
        the stream the local --json run just produced. */
-    tiu_g.json = true;
+    ti_g.json = true;
     argv[0] = (char *)out1; argv[1] = (char *)"-o"; argv[2] = (char *)out2;
     snprintf(want, sizeof want,
              "{\n  \"path\": \"%s\",\n  \"output\": \"%s\",\n  \"bytes\": %zu\n}\n",
              out1, out2, sizeof SMALL_XML - 1);
-    rc = run_cmd(tiu_cmd_doc_decode, 3, argv, NULL, 0, &out, &err);
-    CHECK(rc == TIU_OK);
+    rc = run_cmd(ti_cmd_doc_decode, 3, argv, NULL, 0, &out, &err);
+    CHECK(rc == TI_OK);
     CHECK(out != NULL && strcmp(out, want) == 0);
     free(out); free(err);
-    tiu_g.json = saved_json;
+    ti_g.json = saved_json;
 }
 
 int main(void) {
-    tiu_g.json = false;
-    tiu_g.dry_run = false;
-    tiu_g.verbose = 0;
-    tiu_g.color = true;
+    ti_g.json = false;
+    ti_g.dry_run = false;
+    ti_g.verbose = 0;
+    ti_g.color = true;
 
     test_round_trip(__LINE__);
     test_known_bytes(__LINE__);

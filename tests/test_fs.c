@@ -4,7 +4,7 @@
  * reports, and every byte the host sends is checked afterwards.  Nothing here
  * touches a calculator.
  *
- * Built on its own (-DTIU_TEST_STUBS) the test supplies stand-ins for link.c
+ * Built on its own (-DTI_TEST_STUBS) the test supplies stand-ins for link.c
  * and the mock transport, which live in other modules.  Built against the real
  * modules - which is what the normal build does - the same assertions run on
  * those.  The stand-ins model the frame layout only, not the real checksums:
@@ -72,22 +72,22 @@ static void check_bytes(const void *got, size_t n, const void *want, size_t want
 #define CHECK_BYTES(got, n, want) check_bytes((got), (n), (want), sizeof (want), #got, __LINE__)
 
 /* ------------------------------------------------------------------ */
-#ifdef TIU_TEST_STUBS
+#ifdef TI_TEST_STUBS
 /* Stand-ins for link.c and mock.c. */
 
-static tiu_buf g_queue;
+static ti_buf g_queue;
 static size_t  g_queue_off;
-static tiu_buf g_sent;
-static const tiu_transport_ops *g_active;
+static ti_buf g_sent;
+static const ti_transport_ops *g_active;
 
-uint8_t tiu_link_header_checksum(const uint8_t *hdr) {
+uint8_t ti_link_header_checksum(const uint8_t *hdr) {
     uint8_t sum = 0;
     int i;
     for (i = 0; i < 15; i++) sum = (uint8_t)(sum + hdr[i]);
     return sum;
 }
 
-uint16_t tiu_link_data_checksum(const void *data, size_t n) {
+uint16_t ti_link_data_checksum(const void *data, size_t n) {
     const uint8_t *p = data;
     uint16_t sum = 0;
     size_t i;
@@ -95,22 +95,22 @@ uint16_t tiu_link_data_checksum(const void *data, size_t n) {
     return sum;
 }
 
-size_t tiu_link_encode(const tiu_link_hdr *h, const void *data, size_t n, void *out,
+size_t ti_link_encode(const ti_link_hdr *h, const void *data, size_t n, void *out,
                        size_t cap) {
     uint8_t *p = out;
-    size_t total = TIU_LINK_HDR + n;
+    size_t total = TI_LINK_HDR + n;
     if (n >= 0xFF || cap < total) return 0;
-    tiu_wr16be(p + 0, TIU_LINK_MAGIC);
-    tiu_wr16be(p + 2, h->src_addr);
-    tiu_wr16be(p + 4, h->src_sid);
-    tiu_wr16be(p + 6, h->dst_addr);
-    tiu_wr16be(p + 8, h->dst_sid);
-    tiu_wr16be(p + 10, tiu_link_data_checksum(data, n));
+    ti_wr16be(p + 0, TI_LINK_MAGIC);
+    ti_wr16be(p + 2, h->src_addr);
+    ti_wr16be(p + 4, h->src_sid);
+    ti_wr16be(p + 6, h->dst_addr);
+    ti_wr16be(p + 8, h->dst_sid);
+    ti_wr16be(p + 10, ti_link_data_checksum(data, n));
     p[12] = (uint8_t)n;
     p[13] = h->ack;
     p[14] = h->seq;
-    p[15] = tiu_link_header_checksum(p);
-    if (n) memcpy(p + TIU_LINK_HDR, data, n);
+    p[15] = ti_link_header_checksum(p);
+    if (n) memcpy(p + TI_LINK_HDR, data, n);
     return total;
 }
 
@@ -123,7 +123,7 @@ static void stub_close(void *ctx) { (void)ctx; }
 
 static int stub_write(void *ctx, const void *buf, size_t len, size_t *done) {
     (void)ctx;
-    if (tiu_buf_append(&g_sent, buf, len) != TIU_OK) return 1;
+    if (ti_buf_append(&g_sent, buf, len) != TI_OK) return 1;
     *done = len;
     return 0;
 }
@@ -145,30 +145,30 @@ static int stub_ids(void *ctx, uint16_t *vid, uint16_t *pid) {
     return 0;
 }
 
-static const tiu_transport_ops g_mock_ops = {
+static const ti_transport_ops g_mock_ops = {
     "mock", stub_open, stub_close, stub_write, stub_read, stub_ids
 };
 
-const tiu_transport_ops *tiu_transport_mock(void) { return &g_mock_ops; }
+const ti_transport_ops *ti_transport_mock(void) { return &g_mock_ops; }
 
-int tiu_transport_select(const char *name) {
+int ti_transport_select(const char *name) {
     g_active = (name && strcmp(name, "mock") == 0) ? &g_mock_ops : NULL;
-    return g_active ? TIU_OK : TIU_E_USAGE;
+    return g_active ? TI_OK : TI_E_USAGE;
 }
 
-const tiu_transport_ops *tiu_transport_active(void) { return g_active; }
+const ti_transport_ops *ti_transport_active(void) { return g_active; }
 
-void tiu_mock_reset(void) {
-    tiu_buf_reset(&g_queue);
-    tiu_buf_reset(&g_sent);
+void ti_mock_reset(void) {
+    ti_buf_reset(&g_queue);
+    ti_buf_reset(&g_sent);
     g_queue_off = 0;
 }
 
-int tiu_mock_queue_response(const void *bytes, size_t n) {
-    return tiu_buf_append(&g_queue, bytes, n);
+int ti_mock_queue_response(const void *bytes, size_t n) {
+    return ti_buf_append(&g_queue, bytes, n);
 }
 
-const tiu_buf *tiu_mock_sent(void) { return &g_sent; }
+const ti_buf *ti_mock_sent(void) { return &g_sent; }
 #endif
 /* ------------------------------------------------------------------ */
 
@@ -176,39 +176,39 @@ static uint16_t g_host_sid;   /* service id the session should be using */
 static uint8_t  g_seq;        /* next sequence number the host should use */
 
 typedef struct {
-    tiu_link_hdr   hd;
+    ti_link_hdr   hd;
     const uint8_t *data;
     size_t         len;
 } wire_frame;
 
 /* Walks the sent log frame by frame.  Only small frames are produced here. */
-static int wire_next(const tiu_buf *b, size_t *off, wire_frame *f) {
+static int wire_next(const ti_buf *b, size_t *off, wire_frame *f) {
     const uint8_t *p;
     size_t total;
 
-    if (*off + TIU_LINK_HDR > b->len) return 0;
+    if (*off + TI_LINK_HDR > b->len) return 0;
     p = b->data + *off;
     if (p[12] == 0xFF) return 0;
-    total = TIU_LINK_HDR + p[12];
+    total = TI_LINK_HDR + p[12];
     if (*off + total > b->len) return 0;
     memset(f, 0, sizeof *f);
-    f->hd.magic = tiu_rd16be(p);
-    f->hd.src_addr = tiu_rd16be(p + 2);
-    f->hd.src_sid = tiu_rd16be(p + 4);
-    f->hd.dst_addr = tiu_rd16be(p + 6);
-    f->hd.dst_sid = tiu_rd16be(p + 8);
-    f->hd.data_checksum = tiu_rd16be(p + 10);
+    f->hd.magic = ti_rd16be(p);
+    f->hd.src_addr = ti_rd16be(p + 2);
+    f->hd.src_sid = ti_rd16be(p + 4);
+    f->hd.dst_addr = ti_rd16be(p + 6);
+    f->hd.dst_sid = ti_rd16be(p + 8);
+    f->hd.data_checksum = ti_rd16be(p + 10);
     f->hd.data_size = p[12];
     f->hd.ack = p[13];
     f->hd.seq = p[14];
     f->hd.header_checksum = p[15];
-    f->data = p + TIU_LINK_HDR;
+    f->data = p + TI_LINK_HDR;
     f->len = p[12];
     *off += total;
     return 1;
 }
 
-static size_t wire_count(const tiu_buf *b, size_t from) {
+static size_t wire_count(const ti_buf *b, size_t from) {
     size_t off = from, n = 0;
     wire_frame f;
     while (wire_next(b, &off, &f)) n++;
@@ -219,14 +219,14 @@ static size_t wire_count(const tiu_buf *b, size_t from) {
 /* Queueing what the calculator would send.                            */
 
 /* Appends one frame to a byte stream. */
-static int enc_frame(tiu_buf *out, uint16_t src_addr, uint16_t dst_addr, uint16_t src_sid,
+static int enc_frame(ti_buf *out, uint16_t src_addr, uint16_t dst_addr, uint16_t src_sid,
                      uint16_t dst_sid, uint8_t ack, uint8_t seq, const void *data, size_t n) {
-    uint8_t frame[TIU_LINK_HDR + 300];
-    tiu_link_hdr h;
+    uint8_t frame[TI_LINK_HDR + 300];
+    ti_link_hdr h;
     size_t len;
 
     memset(&h, 0, sizeof h);
-    h.magic = TIU_LINK_MAGIC;
+    h.magic = TI_LINK_MAGIC;
     h.src_addr = src_addr;
     h.src_sid = src_sid;
     h.dst_addr = dst_addr;
@@ -234,29 +234,29 @@ static int enc_frame(tiu_buf *out, uint16_t src_addr, uint16_t dst_addr, uint16_
     h.data_size = (uint8_t)n;
     h.ack = ack;
     h.seq = seq;
-    h.data_checksum = tiu_link_data_checksum(data, n);
-    len = tiu_link_encode(&h, data, n, frame, sizeof frame);
+    h.data_checksum = ti_link_data_checksum(data, n);
+    len = ti_link_encode(&h, data, n, frame, sizeof frame);
     if (len == 0) {
         fails++;
         printf("FAIL: cannot encode a %zu byte test frame\n", n);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
-    return tiu_buf_append(out, frame, len);
+    return ti_buf_append(out, frame, len);
 }
 
 static void q_raw(uint16_t src_addr, uint16_t dst_addr, uint16_t src_sid, uint16_t dst_sid,
                   uint8_t ack, uint8_t seq, const void *data, size_t n) {
-    tiu_buf stream;
+    ti_buf stream;
     int rc;
 
-    tiu_buf_init(&stream);
+    ti_buf_init(&stream);
     rc = enc_frame(&stream, src_addr, dst_addr, src_sid, dst_sid, ack, seq, data, n);
-    if (rc == TIU_OK) rc = tiu_mock_queue_response(stream.data, stream.len);
-    if (rc != TIU_OK) {
+    if (rc == TI_OK) rc = ti_mock_queue_response(stream.data, stream.len);
+    if (rc != TI_OK) {
         fails++;
         printf("FAIL: cannot queue a test frame\n");
     }
-    tiu_buf_free(&stream);
+    ti_buf_free(&stream);
 }
 
 static void q_dev(uint16_t src_sid, uint16_t dst_sid, uint8_t seq, const void *data, size_t n) {
@@ -265,7 +265,7 @@ static void q_dev(uint16_t src_sid, uint16_t dst_sid, uint8_t seq, const void *d
 
 static void q_ack(uint16_t host_sid, uint8_t seq, uint16_t payload) {
     uint8_t p[2];
-    tiu_wr16be(p, payload);
+    ti_wr16be(p, payload);
     q_raw(DEV_ADDR, HOST_ADDR, seq ? 0x00FF : 0x00FE, host_sid, 0x0A, seq, p, sizeof p);
 }
 
@@ -300,11 +300,11 @@ static void q_open_14(void) {
     q_dev(SID_ECHO, HOST_SID_1, 1, ECHO_PROBE, sizeof ECHO_PROBE);
 }
 
-static tiu_session *open_ready(void) {
-    tiu_session *s = NULL;
+static ti_session *open_ready(void) {
+    ti_session *s = NULL;
 
-    tiu_mock_reset();
-    if (tiu_transport_select("mock") != TIU_OK) {
+    ti_mock_reset();
+    if (ti_transport_select("mock") != TI_OK) {
         fails++;
         printf("FAIL: cannot select the mock transport\n");
         return NULL;
@@ -312,9 +312,9 @@ static tiu_session *open_ready(void) {
     g_host_sid = HOST_SID_1;
     g_seq = 1;
     q_open_14();
-    if (tiu_session_open(&s) != TIU_OK) {
+    if (ti_session_open(&s) != TI_OK) {
         fails++;
-        printf("FAIL: session open: %s\n", tiu_error_str());
+        printf("FAIL: session open: %s\n", ti_error_str());
         return NULL;
     }
     g_host_sid = HOST_SID_2;
@@ -329,23 +329,23 @@ static void test_login_sequence(void) {
     static const uint8_t assign[] = { 0x64, 0x01, 0xFF, 0x00 };
     static const uint8_t refused[] = { 0x40, 0x50 };
     static const uint8_t echo_sid[] = { 0x80, 0x01 };
-    tiu_session *s = NULL;
-    const tiu_buf *sent;
+    ti_session *s = NULL;
+    const ti_buf *sent;
     wire_frame f;
     size_t off = 0;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_open_14();
-    CHECK(tiu_session_open(&s) == TIU_OK);
+    CHECK(ti_session_open(&s) == TI_OK);
     if (!s) return;
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
 
     /* Step 2: assign the address, one four-byte packet addressed to the address
        service on both sides.  It is never acknowledged, so the sequence stays
        at 1. */
     CHECK(wire_next(sent, &off, &f));
-    CHECK(f.hd.magic == TIU_LINK_MAGIC);
+    CHECK(f.hd.magic == TI_LINK_MAGIC);
     CHECK(f.hd.src_addr == HOST_ADDR);
     CHECK(f.hd.dst_addr == DEV_ADDR);
     CHECK(f.hd.src_sid == SID_ADDR);
@@ -391,7 +391,7 @@ static void test_login_sequence(void) {
        with no new service id. */
     q_ack(HOST_SID_1, 2, SID_ECHO);
     q_dev(SID_ECHO, HOST_SID_1, 1, PING_PROBE, sizeof PING_PROBE);
-    CHECK(tiu_session_ping(s) == TIU_OK);
+    CHECK(ti_session_ping(s) == TI_OK);
     CHECK(wire_next(sent, &off, &f));
     CHECK(f.hd.src_sid == HOST_SID_1);
     CHECK(f.hd.dst_sid == SID_ECHO);
@@ -402,7 +402,7 @@ static void test_login_sequence(void) {
     CHECK(wire_count(sent, off) == 0);
 
     /* Closing retires the echo service. */
-    tiu_session_close(s);
+    ti_session_close(s);
     CHECK(wire_next(sent, &off, &f));
     CHECK(f.hd.src_sid == SID_DROP);
     CHECK(f.hd.dst_sid == SID_ECHO);
@@ -416,19 +416,19 @@ static void test_login_sequence(void) {
       hold bytes back, so the echo that follows has no answer and the open
       fails cleanly - what matters here is the shape of what was sent. */
 static void test_login_absent(void) {
-    tiu_session *s = NULL;
-    const tiu_buf *sent;
+    ti_session *s = NULL;
+    const ti_buf *sent;
     wire_frame f;
     size_t off = 0;
     int assigns = 0, nacks = 0, probes = 0, frames = 0;
 
-    tiu_mock_reset();
-    CHECK(tiu_transport_select("mock") == TIU_OK);
+    ti_mock_reset();
+    CHECK(ti_transport_select("mock") == TI_OK);
     q_raw(0, 0, SID_ADDR, SID_ADDR, 0, 1, NULL, 0);   /* the request, and then silence */
-    CHECK(tiu_session_open(&s) != TIU_OK);
+    CHECK(ti_session_open(&s) != TI_OK);
     CHECK(s == NULL);
 
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
     while (wire_next(sent, &off, &f)) {
         frames++;
         if (f.hd.src_sid == SID_ADDR) assigns++;
@@ -485,8 +485,8 @@ static const uint8_t ENTRY_LONG[] = {
 static void test_dir_listing(void) {
     static const uint8_t ok[] = { 0xFF, 0x00 };
     static const uint8_t end[] = { 0xFF, 0x11 };
-    tiu_session *s = open_ready();
-    tiu_dev_list list;
+    ti_session *s = open_ready();
+    ti_dev_list list;
 
     if (!s) return;
     memset(&list, 0, sizeof list);
@@ -497,12 +497,12 @@ static void test_dir_listing(void) {
     q_answer(SID_FS, end, sizeof end);
     q_answer(SID_FS, ok, sizeof ok);
 
-    CHECK(tiu_fs_list(s, "/", &list) == TIU_OK);
+    CHECK(ti_fs_list(s, "/", &list) == TI_OK);
     CHECK(list.n == 3);
     if (list.n != 3) {
-        printf("  listing failed: %s (%zu entries)\n", tiu_error_str(), list.n);
-        tiu_dev_list_free(&list);
-        tiu_session_close(s);
+        printf("  listing failed: %s (%zu entries)\n", ti_error_str(), list.n);
+        ti_dev_list_free(&list);
+        ti_session_close(s);
         return;
     }
     CHECK(strcmp(list.v[0].name, "notes.tns") == 0);
@@ -518,10 +518,10 @@ static void test_dir_listing(void) {
     CHECK(list.v[2].date == 7);
     CHECK(!list.v[2].is_dir);
 
-    tiu_dev_list_free(&list);
+    ti_dev_list_free(&list);
     CHECK(list.v == NULL);
     CHECK(list.n == 0);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* The request bytes of each listing step, including the padding. */
@@ -531,23 +531,23 @@ static void test_dir_requests(void) {
     static const uint8_t first[] = { 0x0D, '/', 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     static const uint8_t next[] = { 0x0E };
     static const uint8_t last[] = { 0x0F };
-    tiu_session *s = open_ready();
-    tiu_dev_list list;
-    const tiu_buf *sent;
+    ti_session *s = open_ready();
+    ti_dev_list list;
+    const ti_buf *sent;
     wire_frame f;
     size_t off, mark;
     int seen = 0;
 
     if (!s) return;
     memset(&list, 0, sizeof list);
-    mark = tiu_mock_sent()->len;
+    mark = ti_mock_sent()->len;
     q_answer(SID_FS, ok, sizeof ok);
     q_answer(SID_FS, end, sizeof end);
     q_answer(SID_FS, ok, sizeof ok);
-    CHECK(tiu_fs_list(s, "/", &list) == TIU_OK);
+    CHECK(ti_fs_list(s, "/", &list) == TI_OK);
     CHECK(list.n == 0);
 
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
     off = mark;
     while (wire_next(sent, &off, &f)) {
         if (f.hd.src_sid != HOST_SID_2) continue;    /* skips ACKs and the disconnect */
@@ -558,8 +558,8 @@ static void test_dir_requests(void) {
         seen++;
     }
     CHECK(seen == 3);
-    tiu_dev_list_free(&list);
-    tiu_session_close(s);
+    ti_dev_list_free(&list);
+    ti_session_close(s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -579,34 +579,34 @@ static void test_file_get(void) {
     static const uint8_t go[] = { 0x04 };
     static const uint8_t shut[] = { 0xFF, 0x00 };
     uint8_t chunk1[1 + 253], chunk2[1 + 8], file[261];
-    tiu_session *s = open_ready();
-    tiu_buf out;
-    const tiu_buf *sent;
+    ti_session *s = open_ready();
+    ti_buf out;
+    const ti_buf *sent;
     wire_frame f;
     size_t off, mark;
     int seen = 0;
 
     if (!s) return;
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     fill(file, sizeof file);
     chunk1[0] = 0x05;
     memcpy(chunk1 + 1, file, 253);
     chunk2[0] = 0x05;
     memcpy(chunk2 + 1, file + 253, 8);
 
-    mark = tiu_mock_sent()->len;
+    mark = ti_mock_sent()->len;
     q_answer(SID_FS, open, sizeof open);        /* open for read */
     q_grant(SID_FS);                            /* the 0x04 gets no payload back */
     q_push(SID_FS, chunk1, sizeof chunk1);
     q_push(SID_FS, chunk2, sizeof chunk2);
     q_grant(SID_FS);                            /* the closing result */
 
-    CHECK(tiu_fs_get(s, "/a.tns", &out) == TIU_OK);
+    CHECK(ti_fs_get(s, "/a.tns", &out) == TI_OK);
     CHECK(out.len == sizeof file);
     if (out.len == sizeof file) CHECK(memcmp(out.data, file, sizeof file) == 0);
-    else printf("  get failed: %s (%zu bytes)\n", tiu_error_str(), out.len);
+    else printf("  get failed: %s (%zu bytes)\n", ti_error_str(), out.len);
 
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
     off = mark;
     while (wire_next(sent, &off, &f)) {
         if (f.hd.src_sid != HOST_SID_2) continue;
@@ -619,8 +619,8 @@ static void test_file_get(void) {
     }
     CHECK(seen == 3);
 
-    tiu_buf_free(&out);
-    tiu_session_close(s);
+    ti_buf_free(&out);
+    ti_session_close(s);
 }
 
 /* 5. Whole-file write. */
@@ -632,8 +632,8 @@ static void test_file_put(void) {
         0x00, 0x00, 0x01, 0x05
     };
     uint8_t chunk1[1 + 253], chunk2[1 + 8], file[261];
-    tiu_session *s = open_ready();
-    const tiu_buf *sent;
+    ti_session *s = open_ready();
+    const ti_buf *sent;
     wire_frame f;
     size_t off, mark;
     int seen = 0;
@@ -645,15 +645,15 @@ static void test_file_put(void) {
     chunk2[0] = 0x05;
     memcpy(chunk2 + 1, file + 253, 8);
 
-    mark = tiu_mock_sent()->len;
+    mark = ti_mock_sent()->len;
     q_answer(SID_FS, ready, sizeof ready);      /* open for write */
     q_grant(SID_FS);
     q_grant(SID_FS);
     q_push(SID_FS, ok, sizeof ok);              /* the result after the last chunk */
 
-    CHECK(tiu_fs_put(s, "/a.tns", file, sizeof file) == TIU_OK);
+    CHECK(ti_fs_put(s, "/a.tns", file, sizeof file) == TI_OK);
 
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
     off = mark;
     while (wire_next(sent, &off, &f)) {
         if (f.hd.src_sid != HOST_SID_2) continue;
@@ -664,7 +664,7 @@ static void test_file_put(void) {
     }
     CHECK(seen == 3);
     CHECK(off == sent->len);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* A zero-length write opens the file and sends nothing else. */
@@ -674,18 +674,18 @@ static void test_file_put_empty(void) {
        consume it, which is how a refused delete once looked like success. */
     static const uint8_t ready[] = { 0x04 };
     static const uint8_t result[] = { 0xFF, 0x00 };
-    tiu_session *s = open_ready();
-    const tiu_buf *sent;
+    ti_session *s = open_ready();
+    const ti_buf *sent;
     wire_frame f;
     size_t off, mark;
     int data_frames = 0;
 
     if (!s) return;
-    mark = tiu_mock_sent()->len;
+    mark = ti_mock_sent()->len;
     q_answer(SID_FS, ready, sizeof ready);
     q_answer(SID_FS, result, sizeof result);
-    CHECK(tiu_fs_put(s, "/e.tns", "", 0) == TIU_OK);
-    sent = tiu_mock_sent();
+    CHECK(ti_fs_put(s, "/e.tns", "", 0) == TI_OK);
+    sent = ti_mock_sent();
     off = mark;
     while (wire_next(sent, &off, &f)) {
         if (f.hd.src_sid != HOST_SID_2) continue;
@@ -693,7 +693,7 @@ static void test_file_put_empty(void) {
         CHECK(f.data[0] == 0x03);
     }
     CHECK(data_frames == 1);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -711,34 +711,34 @@ static void test_simple_commands(void) {
         0x00
     };
     static const uint8_t del_cmd[] = { 0x09, 0x01, '/', 'x', '.', 't', 'n', 's', 0, 0, 0, 0 };
-    tiu_session *s = open_ready();
-    tiu_dev_entry e;
-    const tiu_buf *sent;
+    ti_session *s = open_ready();
+    ti_dev_entry e;
+    const ti_buf *sent;
     wire_frame f;
     size_t off, mark;
     int seen = 0;
 
     if (!s) return;
     memset(&e, 0, sizeof e);
-    mark = tiu_mock_sent()->len;
+    mark = ti_mock_sent()->len;
     q_answer(SID_FS, ok, sizeof ok);             /* delete */
     q_answer(SID_FS, missing, sizeof missing);   /* delete again: no file */
     q_answer(SID_FS, attr, sizeof attr);         /* attribute lookup */
     q_answer(SID_FS, no_ext, sizeof no_ext);     /* mkdir onto a bare name */
 
-    CHECK(tiu_fs_delete(s, "/x.tns") == TIU_OK);
-    CHECK(tiu_fs_delete(s, "/x.tns") == TIU_E_DEVICE);
-    CHECK(strstr(tiu_error_str(), "0x0A") != NULL);
-    CHECK(strstr(tiu_error_str(), "/x.tns") != NULL);   /* the message names the path */
-    CHECK(tiu_fs_attr(s, "/x.tns", &e) == TIU_OK);
+    CHECK(ti_fs_delete(s, "/x.tns") == TI_OK);
+    CHECK(ti_fs_delete(s, "/x.tns") == TI_E_DEVICE);
+    CHECK(strstr(ti_error_str(), "0x0A") != NULL);
+    CHECK(strstr(ti_error_str(), "/x.tns") != NULL);   /* the message names the path */
+    CHECK(ti_fs_attr(s, "/x.tns", &e) == TI_OK);
     CHECK(e.size == 2048);
     CHECK(e.date == 42);
     CHECK(!e.is_dir);
     CHECK(strcmp(e.name, "x.tns") == 0);
-    CHECK(tiu_fs_mkdir(s, "/x.tns") == TIU_E_DEVICE);
-    CHECK(strstr(tiu_error_str(), "0x15") != NULL);
+    CHECK(ti_fs_mkdir(s, "/x.tns") == TI_E_DEVICE);
+    CHECK(strstr(ti_error_str(), "0x15") != NULL);
 
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
     off = mark;
     while (wire_next(sent, &off, &f)) {
         if (f.hd.src_sid != HOST_SID_2) continue;
@@ -746,7 +746,7 @@ static void test_simple_commands(void) {
         seen++;
     }
     CHECK(seen == 4);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* Copy and move carry two padded paths. */
@@ -764,20 +764,20 @@ static void test_two_paths(void) {
         '/', 'b', '.', 't', 'n', 's', 0, 0, 0,
         0x00
     };
-    tiu_session *s = open_ready();
-    const tiu_buf *sent;
+    ti_session *s = open_ready();
+    const ti_buf *sent;
     wire_frame f;
     size_t off, mark;
     int seen = 0;
 
     if (!s) return;
-    mark = tiu_mock_sent()->len;
+    mark = ti_mock_sent()->len;
     q_answer(SID_FS, ok, sizeof ok);
     q_answer(SID_FS, ok, sizeof ok);
-    CHECK(tiu_fs_copy(s, "/a.tns", "/b.tns") == TIU_OK);
-    CHECK(tiu_fs_move(s, "/a.tns", "/b.tns") == TIU_OK);
+    CHECK(ti_fs_copy(s, "/a.tns", "/b.tns") == TI_OK);
+    CHECK(ti_fs_move(s, "/a.tns", "/b.tns") == TI_OK);
 
-    sent = tiu_mock_sent();
+    sent = ti_mock_sent();
     off = mark;
     while (wire_next(sent, &off, &f)) {
         if (f.hd.src_sid != HOST_SID_2) continue;
@@ -786,7 +786,7 @@ static void test_two_paths(void) {
         seen++;
     }
     CHECK(seen == 2);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -794,38 +794,38 @@ static void test_two_paths(void) {
 
 /* The listing never starts, because the first reply is junk. */
 static void expect_start_failure(const uint8_t *reply, size_t n, const char *what) {
-    tiu_session *s = open_ready();
-    tiu_dev_list list;
+    ti_session *s = open_ready();
+    ti_dev_list list;
 
     if (!s) return;
     memset(&list, 0, sizeof list);
     q_answer(SID_FS, reply, n);
     checks++;
-    if (tiu_fs_list(s, "/", &list) == TIU_OK || list.n != 0 || list.v != NULL) {
+    if (ti_fs_list(s, "/", &list) == TI_OK || list.n != 0 || list.v != NULL) {
         fails++;
         printf("FAIL: %s was accepted\n", what);
     }
-    tiu_dev_list_free(&list);
-    tiu_session_close(s);
+    ti_dev_list_free(&list);
+    ti_session_close(s);
 }
 
 /* The listing starts, then one bad record arrives. */
 static void expect_entry_failure(const uint8_t *record, size_t n, const char *what) {
     static const uint8_t ok[] = { 0xFF, 0x00 };
-    tiu_session *s = open_ready();
-    tiu_dev_list list;
+    ti_session *s = open_ready();
+    ti_dev_list list;
 
     if (!s) return;
     memset(&list, 0, sizeof list);
     q_answer(SID_FS, ok, sizeof ok);
     q_answer(SID_FS, record, n);
     checks++;
-    if (tiu_fs_list(s, "/", &list) == TIU_OK) {
+    if (ti_fs_list(s, "/", &list) == TI_OK) {
         fails++;
         printf("FAIL: %s was accepted\n", what);
     }
-    tiu_dev_list_free(&list);
-    tiu_session_close(s);
+    ti_dev_list_free(&list);
+    ti_session_close(s);
 }
 
 static void test_bad_replies(void) {
@@ -870,14 +870,14 @@ static void test_bad_replies(void) {
     /* A listing whose wire simply goes silent. */
     {
         static const uint8_t ok[] = { 0xFF, 0x00 };
-        tiu_session *s = open_ready();
-        tiu_dev_list list;
+        ti_session *s = open_ready();
+        ti_dev_list list;
         if (s) {
             memset(&list, 0, sizeof list);
             q_answer(SID_FS, ok, sizeof ok);
-            CHECK(tiu_fs_list(s, "/", &list) != TIU_OK);
-            tiu_dev_list_free(&list);
-            tiu_session_close(s);
+            CHECK(ti_fs_list(s, "/", &list) != TI_OK);
+            ti_dev_list_free(&list);
+            ti_session_close(s);
         }
     }
 }
@@ -889,59 +889,59 @@ static void test_bad_frames(void) {
     /* Half a header: the read stalls after eight bytes. */
     {
         uint8_t half[8];
-        tiu_session *s = open_ready();
-        tiu_buf out;
+        ti_session *s = open_ready();
+        ti_buf out;
         if (!s) return;
-        tiu_buf_init(&out);
+        ti_buf_init(&out);
         memset(half, 0, sizeof half);
         q_grant(SID_FS);
-        CHECK(tiu_mock_queue_response(half, sizeof half) == TIU_OK);
-        CHECK(tiu_fs_get(s, "/a.tns", &out) != TIU_OK);
+        CHECK(ti_mock_queue_response(half, sizeof half) == TI_OK);
+        CHECK(ti_fs_get(s, "/a.tns", &out) != TI_OK);
         CHECK(out.len == 0);
-        tiu_buf_free(&out);
-        tiu_session_close(s);
+        ti_buf_free(&out);
+        ti_session_close(s);
     }
 
     /* A payload byte flipped after the checksum was computed. */
     {
-        uint8_t frame[TIU_LINK_HDR + 8];
-        tiu_link_hdr h;
+        uint8_t frame[TI_LINK_HDR + 8];
+        ti_link_hdr h;
         size_t len, mark;
-        tiu_session *s = open_ready();
-        tiu_dev_list list;
+        ti_session *s = open_ready();
+        ti_dev_list list;
         if (!s) return;
         memset(&list, 0, sizeof list);
         memset(&h, 0, sizeof h);
-        h.magic = TIU_LINK_MAGIC;
+        h.magic = TI_LINK_MAGIC;
         h.src_addr = DEV_ADDR;
         h.dst_addr = HOST_ADDR;
         h.src_sid = SID_FS;
         h.dst_sid = HOST_SID_2;
         h.data_size = (uint8_t)sizeof ok;
         h.seq = 1;
-        h.data_checksum = tiu_link_data_checksum(ok, sizeof ok);
-        len = tiu_link_encode(&h, ok, sizeof ok, frame, sizeof frame);
+        h.data_checksum = ti_link_data_checksum(ok, sizeof ok);
+        len = ti_link_encode(&h, ok, sizeof ok, frame, sizeof frame);
         CHECK(len > 0);
-        frame[TIU_LINK_HDR] ^= 0xFF;
-        mark = tiu_mock_sent()->len;
+        frame[TI_LINK_HDR] ^= 0xFF;
+        mark = ti_mock_sent()->len;
         q_grant(SID_FS);
-        CHECK(tiu_mock_queue_response(frame, len) == TIU_OK);
-        CHECK(tiu_fs_list(s, "/", &list) != TIU_OK);
+        CHECK(ti_mock_queue_response(frame, len) == TI_OK);
+        CHECK(ti_fs_list(s, "/", &list) != TI_OK);
         /* The refused frame must not count as a listed entry. */
         CHECK(list.n == 0);
         /* The disconnect, the listing request, then the courtesy stop. */
-        CHECK(wire_count(tiu_mock_sent(), mark) == 3);
-        tiu_dev_list_free(&list);
-        tiu_session_close(s);
+        CHECK(wire_count(ti_mock_sent(), mark) == 3);
+        ti_dev_list_free(&list);
+        ti_session_close(s);
     }
 
     /* A frame with the wrong magic. */
     {
-        uint8_t frame[TIU_LINK_HDR + 8];
-        tiu_link_hdr h;
+        uint8_t frame[TI_LINK_HDR + 8];
+        ti_link_hdr h;
         size_t len;
-        tiu_session *s = open_ready();
-        tiu_dev_list list;
+        ti_session *s = open_ready();
+        ti_dev_list list;
         if (!s) return;
         memset(&list, 0, sizeof list);
         memset(&h, 0, sizeof h);
@@ -952,32 +952,32 @@ static void test_bad_frames(void) {
         h.dst_sid = HOST_SID_2;
         h.data_size = (uint8_t)sizeof ok;
         h.seq = 1;
-        h.data_checksum = tiu_link_data_checksum(ok, sizeof ok);
+        h.data_checksum = ti_link_data_checksum(ok, sizeof ok);
         /* encode() refuses to forge a wrong magic, so build a valid frame and
            then corrupt it on the wire, fixing the header checksum so the magic
            is the only thing wrong. That is the case under test. */
         h.magic = 0;
-        len = tiu_link_encode(&h, ok, sizeof ok, frame, sizeof frame);
+        len = ti_link_encode(&h, ok, sizeof ok, frame, sizeof frame);
         CHECK(len > 0);
         frame[0] = 0x12;
         frame[1] = 0x34;
-        frame[15] = tiu_link_header_checksum(frame);
+        frame[15] = ti_link_header_checksum(frame);
         q_grant(SID_FS);
-        CHECK(tiu_mock_queue_response(frame, len) == TIU_OK);
-        CHECK(tiu_fs_list(s, "/", &list) != TIU_OK);
-        tiu_dev_list_free(&list);
-        tiu_session_close(s);
+        CHECK(ti_mock_queue_response(frame, len) == TI_OK);
+        CHECK(ti_fs_list(s, "/", &list) != TI_OK);
+        ti_dev_list_free(&list);
+        ti_session_close(s);
     }
 
     /* A write the device refuses at the open. */
     {
         static const uint8_t refused[] = { 0xFF, 0x14 };
-        tiu_session *s = open_ready();
+        ti_session *s = open_ready();
         if (!s) return;
         q_answer(SID_FS, refused, sizeof refused);
-        CHECK(tiu_fs_put(s, "/a.tns", "x", 1) == TIU_E_DEVICE);
-        CHECK(strstr(tiu_error_str(), "0x14") != NULL);
-        tiu_session_close(s);
+        CHECK(ti_fs_put(s, "/a.tns", "x", 1) == TI_E_DEVICE);
+        CHECK(strstr(ti_error_str(), "0x14") != NULL);
+        ti_session_close(s);
     }
 
     /* A failed read leaves the caller's buffer exactly as it was. */
@@ -985,17 +985,17 @@ static void test_bad_frames(void) {
         static const uint8_t huge[] = {
             0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF
         };
-        tiu_session *s = open_ready();
-        tiu_buf out;
+        ti_session *s = open_ready();
+        ti_buf out;
         if (!s) return;
-        tiu_buf_init(&out);
-        CHECK(tiu_buf_append(&out, "keep", 4) == TIU_OK);
+        ti_buf_init(&out);
+        CHECK(ti_buf_append(&out, "keep", 4) == TI_OK);
         q_answer(SID_FS, huge, sizeof huge);
-        CHECK(tiu_fs_get(s, "/a.tns", &out) != TIU_OK);
+        CHECK(ti_fs_get(s, "/a.tns", &out) != TI_OK);
         CHECK(out.len == 4);
         CHECK(memcmp(out.data, "keep", 4) == 0);
-        tiu_buf_free(&out);
-        tiu_session_close(s);
+        ti_buf_free(&out);
+        ti_session_close(s);
     }
 
     /* A read that claims a four gigabyte file. */
@@ -1003,15 +1003,15 @@ static void test_bad_frames(void) {
         static const uint8_t huge[] = {
             0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF
         };
-        tiu_session *s = open_ready();
-        tiu_buf out;
+        ti_session *s = open_ready();
+        ti_buf out;
         if (!s) return;
-        tiu_buf_init(&out);
+        ti_buf_init(&out);
         q_answer(SID_FS, huge, sizeof huge);
-        CHECK(tiu_fs_get(s, "/a.tns", &out) == TIU_E_FORMAT);
+        CHECK(ti_fs_get(s, "/a.tns", &out) == TI_E_FORMAT);
         CHECK(out.len == 0);
-        tiu_buf_free(&out);
-        tiu_session_close(s);
+        ti_buf_free(&out);
+        ti_session_close(s);
     }
 
     /* A read that sends more bytes than it announced. */
@@ -1020,43 +1020,43 @@ static void test_bad_frames(void) {
             0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x02
         };
         static const uint8_t big_chunk[] = { 0x05, 1, 2, 3, 4, 5 };
-        tiu_session *s = open_ready();
-        tiu_buf out;
+        ti_session *s = open_ready();
+        ti_buf out;
         if (!s) return;
-        tiu_buf_init(&out);
+        ti_buf_init(&out);
         q_answer(SID_FS, small, sizeof small);
         q_grant(SID_FS);
         q_push(SID_FS, big_chunk, sizeof big_chunk);
-        CHECK(tiu_fs_get(s, "/a.tns", &out) != TIU_OK);
+        CHECK(ti_fs_get(s, "/a.tns", &out) != TI_OK);
         CHECK(out.len == 0);
-        tiu_buf_free(&out);
-        tiu_session_close(s);
+        ti_buf_free(&out);
+        ti_session_close(s);
     }
 
     /* The open reply is the wrong record type. */
     {
         static const uint8_t wrong[] = { 0x03, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-        tiu_session *s = open_ready();
-        tiu_buf out;
+        ti_session *s = open_ready();
+        ti_buf out;
         if (!s) return;
-        tiu_buf_init(&out);
+        ti_buf_init(&out);
         q_answer(SID_FS, wrong, sizeof wrong);
-        CHECK(tiu_fs_get(s, "/a.tns", &out) == TIU_E_FORMAT);
-        tiu_buf_free(&out);
-        tiu_session_close(s);
+        CHECK(ti_fs_get(s, "/a.tns", &out) == TI_E_FORMAT);
+        ti_buf_free(&out);
+        ti_session_close(s);
     }
 
     /* An empty payload where a result was due: a clean failure, not a hang. */
     {
         static const uint8_t ready_only[] = { 0x04 };
-        tiu_session *s = open_ready();
-        tiu_buf out;
+        ti_session *s = open_ready();
+        ti_buf out;
         if (!s) return;
-        tiu_buf_init(&out);
+        ti_buf_init(&out);
         q_answer(SID_FS, ready_only, sizeof ready_only);
-        CHECK(tiu_fs_get(s, "/a.tns", &out) != TIU_OK);
-        tiu_buf_free(&out);
-        tiu_session_close(s);
+        CHECK(ti_fs_get(s, "/a.tns", &out) != TI_OK);
+        ti_buf_free(&out);
+        ti_session_close(s);
     }
 }
 
@@ -1064,41 +1064,41 @@ static void test_bad_frames(void) {
 /* 8. Arguments and device info.                                       */
 
 static void test_arguments(void) {
-    tiu_buf out;
-    tiu_dev_list list;
-    tiu_session *s = open_ready();
+    ti_buf out;
+    ti_dev_list list;
+    ti_session *s = open_ready();
 
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     list.v = NULL;
     list.n = 5;
-    tiu_dev_list_free(&list);
+    ti_dev_list_free(&list);
     CHECK(list.v == NULL && list.n == 0);
-    tiu_dev_list_free(NULL);
+    ti_dev_list_free(NULL);
 
     if (!s) return;
-    CHECK(tiu_fs_list(NULL, "/", &list) == TIU_E_USAGE);
-    CHECK(tiu_fs_list(s, NULL, &list) == TIU_E_USAGE);
-    CHECK(tiu_fs_list(s, "", &list) == TIU_E_USAGE);
-    CHECK(tiu_fs_list(s, "/", NULL) == TIU_E_USAGE);
-    CHECK(tiu_fs_get(s, NULL, &out) == TIU_E_USAGE);
-    CHECK(tiu_fs_get(s, "/a.tns", NULL) == TIU_E_USAGE);
-    CHECK(tiu_fs_put(s, "/a.tns", NULL, 1) == TIU_E_USAGE);
-    CHECK(tiu_fs_attr(s, "/a.tns", NULL) == TIU_E_USAGE);
-    CHECK(tiu_fs_copy(s, "/a.tns", NULL) == TIU_E_USAGE);
-    CHECK(tiu_fs_move(s, NULL, "/b.tns") == TIU_E_USAGE);
-    CHECK(tiu_fs_mkdir(s, "") == TIU_E_USAGE);
-    CHECK(tiu_fs_rmdir(s, "") == TIU_E_USAGE);
-    CHECK(tiu_session_call(NULL, SID_FS, "x", 1, NULL) == TIU_E_USAGE);
-    CHECK(tiu_session_call(s, SID_FS, NULL, 1, NULL) == TIU_E_USAGE);
-    CHECK(tiu_session_info(NULL, NULL) == TIU_E_USAGE);
-    CHECK(tiu_session_ping(NULL) == TIU_E_USAGE);
-    tiu_session_close(NULL);
+    CHECK(ti_fs_list(NULL, "/", &list) == TI_E_USAGE);
+    CHECK(ti_fs_list(s, NULL, &list) == TI_E_USAGE);
+    CHECK(ti_fs_list(s, "", &list) == TI_E_USAGE);
+    CHECK(ti_fs_list(s, "/", NULL) == TI_E_USAGE);
+    CHECK(ti_fs_get(s, NULL, &out) == TI_E_USAGE);
+    CHECK(ti_fs_get(s, "/a.tns", NULL) == TI_E_USAGE);
+    CHECK(ti_fs_put(s, "/a.tns", NULL, 1) == TI_E_USAGE);
+    CHECK(ti_fs_attr(s, "/a.tns", NULL) == TI_E_USAGE);
+    CHECK(ti_fs_copy(s, "/a.tns", NULL) == TI_E_USAGE);
+    CHECK(ti_fs_move(s, NULL, "/b.tns") == TI_E_USAGE);
+    CHECK(ti_fs_mkdir(s, "") == TI_E_USAGE);
+    CHECK(ti_fs_rmdir(s, "") == TI_E_USAGE);
+    CHECK(ti_session_call(NULL, SID_FS, "x", 1, NULL) == TI_E_USAGE);
+    CHECK(ti_session_call(s, SID_FS, NULL, 1, NULL) == TI_E_USAGE);
+    CHECK(ti_session_info(NULL, NULL) == TI_E_USAGE);
+    CHECK(ti_session_ping(NULL) == TI_E_USAGE);
+    ti_session_close(NULL);
 
     /* One message per packet: more than 254 bytes is refused, not split. */
     {
         uint8_t big[255];
         memset(big, 0, sizeof big);
-        CHECK(tiu_session_call(s, SID_FS, big, sizeof big, NULL) == TIU_E_USAGE);
+        CHECK(ti_session_call(s, SID_FS, big, sizeof big, NULL) == TI_E_USAGE);
     }
 
     /* A path too long for one packet is refused before anything is sent. */
@@ -1107,10 +1107,10 @@ static void test_arguments(void) {
         memset(path, 'a', sizeof path - 1);
         path[0] = '/';
         path[sizeof path - 1] = '\0';
-        CHECK(tiu_fs_delete(s, path) == TIU_E_USAGE);
+        CHECK(ti_fs_delete(s, path) == TI_E_USAGE);
     }
-    tiu_buf_free(&out);
-    tiu_session_close(s);
+    ti_buf_free(&out);
+    ti_session_close(s);
 }
 
 /* Command byte, then the 109-byte record: storage, memory, battery, versions,
@@ -1143,15 +1143,15 @@ static const uint8_t INFO_RECORD[] = {
 
 static void test_device_info(void) {
     static const uint8_t name[] = { 0x02, 'T', 'I', '-', 'N', 's', 'p', 'i', 'r', 'e', 0x00 };
-    tiu_session *s = open_ready();
-    tiu_dev_info d;
+    ti_session *s = open_ready();
+    ti_dev_info d;
 
     if (!s) return;
     CHECK(sizeof INFO_RECORD == 1 + 109);
     memset(&d, 0, sizeof d);
     q_answer(0x4020, INFO_RECORD, sizeof INFO_RECORD);
     q_answer(0x4020, name, sizeof name);
-    CHECK(tiu_session_info(s, &d) == TIU_OK);
+    CHECK(ti_session_info(s, &d) == TI_OK);
     CHECK(d.storage_free == 0x100000u);
     CHECK(d.storage_total == 0x200000u);
     CHECK(d.ram_free == 0x4000u);
@@ -1168,15 +1168,15 @@ static void test_device_info(void) {
     CHECK(d.lcd_bpp == 4);
     CHECK(d.hw_type == 0x0E);
     CHECK(strcmp(d.name, "TI-Nspire") == 0);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* A calculator that answers the record but not the name still reports. */
 static void test_device_info_no_name(void) {
     static const uint8_t no_name[] = { 0xFF, 0x0A };
     uint8_t record[1 + 109];
-    tiu_session *s = open_ready();
-    tiu_dev_info d;
+    ti_session *s = open_ready();
+    ti_dev_info d;
 
     if (!s) return;
     memset(record, 0, sizeof record);
@@ -1195,7 +1195,7 @@ static void test_device_info_no_name(void) {
     memset(&d, 0, sizeof d);
     q_answer(0x4020, record, sizeof record);
     q_answer(0x4020, no_name, sizeof no_name);
-    CHECK(tiu_session_info(s, &d) == TIU_OK);
+    CHECK(ti_session_info(s, &d) == TI_OK);
     CHECK(d.name[0] == '\0');
     CHECK(d.lcd_width == 192);
     CHECK(d.lcd_height == 64);
@@ -1204,21 +1204,21 @@ static void test_device_info_no_name(void) {
     CHECK(d.battery == 0xFF);
     CHECK(d.charging);
     CHECK(d.run_level == 2);
-    tiu_session_close(s);
+    ti_session_close(s);
 }
 
 /* ------------------------------------------------------------------ */
 /* 9. Every prefix of a whole exchange, one byte at a time.            */
 
 /* Link acknowledgement of the host's next packet, on the wire. */
-static void enc_ack(tiu_buf *stream, uint8_t seq) {
+static void enc_ack(ti_buf *stream, uint8_t seq) {
     static const uint8_t fs_sid[] = { 0x40, 0x60 };
     enc_frame(stream, DEV_ADDR, HOST_ADDR, 0x00FF, HOST_SID_2, 0x0A, seq, fs_sid, sizeof fs_sid);
 }
 
 /* Builds the reply stream of a whole-file read: link acknowledgement, open
    reply, acknowledgement, one contents packet, closing acknowledgement. */
-static void build_get_stream(tiu_buf *stream) {
+static void build_get_stream(ti_buf *stream) {
     static const uint8_t open[] = {
         0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x02
     };
@@ -1232,7 +1232,7 @@ static void build_get_stream(tiu_buf *stream) {
 }
 
 /* One listing: start result, one entry, end of listing. */
-static void build_list_stream(tiu_buf *stream) {
+static void build_list_stream(ti_buf *stream) {
     static const uint8_t ok[] = { 0xFF, 0x00 };
     static const uint8_t end[] = { 0xFF, 0x11 };
 
@@ -1246,70 +1246,70 @@ static void build_list_stream(tiu_buf *stream) {
 }
 
 /* Replays the first `cut` bytes of the stream as the answer to a read. */
-static void sweep_get(const tiu_buf *stream, size_t cut) {
-    tiu_session *s = open_ready();
-    tiu_buf out;
+static void sweep_get(const ti_buf *stream, size_t cut) {
+    ti_session *s = open_ready();
+    ti_buf out;
     int rc;
 
     if (!s) return;
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     g_seq = SEQ_AFTER_OPEN;
-    CHECK(tiu_mock_queue_response(stream->data, cut) == TIU_OK);
-    rc = tiu_fs_get(s, "/a.tns", &out);
+    CHECK(ti_mock_queue_response(stream->data, cut) == TI_OK);
+    rc = ti_fs_get(s, "/a.tns", &out);
     checks++;
     if (cut == stream->len) {
-        if (rc != TIU_OK || out.len != 2) {
+        if (rc != TI_OK || out.len != 2) {
             fails++;
-            printf("FAIL: complete read stream was rejected: %s\n", tiu_error_str());
+            printf("FAIL: complete read stream was rejected: %s\n", ti_error_str());
         }
-    } else if (rc == TIU_OK) {
+    } else if (rc == TI_OK) {
         fails++;
         printf("FAIL: a read stream cut at %zu bytes was accepted\n", cut);
     }
-    tiu_buf_free(&out);
-    tiu_session_close(s);
+    ti_buf_free(&out);
+    ti_session_close(s);
 }
 
-static void sweep_list(const tiu_buf *stream, size_t cut) {
-    tiu_session *s = open_ready();
-    tiu_dev_list list;
+static void sweep_list(const ti_buf *stream, size_t cut) {
+    ti_session *s = open_ready();
+    ti_dev_list list;
     int rc;
 
     if (!s) return;
     memset(&list, 0, sizeof list);
     g_seq = SEQ_AFTER_OPEN;
-    CHECK(tiu_mock_queue_response(stream->data, cut) == TIU_OK);
-    rc = tiu_fs_list(s, "/", &list);
+    CHECK(ti_mock_queue_response(stream->data, cut) == TI_OK);
+    rc = ti_fs_list(s, "/", &list);
     checks++;
     if (cut == stream->len) {
-        if (rc != TIU_OK || list.n != 1) {
+        if (rc != TI_OK || list.n != 1) {
             fails++;
-            printf("FAIL: complete listing stream was rejected: %s\n", tiu_error_str());
+            printf("FAIL: complete listing stream was rejected: %s\n", ti_error_str());
         }
-    } else if (rc == TIU_OK) {
+    } else if (rc == TI_OK) {
         fails++;
         printf("FAIL: a listing stream cut at %zu bytes was accepted\n", cut);
     }
-    tiu_dev_list_free(&list);
-    tiu_session_close(s);
+    ti_dev_list_free(&list);
+    ti_session_close(s);
 }
 
 static void test_truncation_sweep(void) {
-    tiu_buf get_stream, list_stream;
+    ti_buf get_stream, list_stream;
     size_t cut;
 
-    tiu_buf_init(&get_stream);
-    tiu_buf_init(&list_stream);
+    ti_buf_init(&get_stream);
+    ti_buf_init(&list_stream);
     build_get_stream(&get_stream);
     build_list_stream(&list_stream);
-    CHECK(get_stream.len > 5 * TIU_LINK_HDR);
-    CHECK(list_stream.len > 6 * TIU_LINK_HDR);
+    CHECK(get_stream.len > 5 * TI_LINK_HDR);
+    CHECK(list_stream.len > 6 * TI_LINK_HDR);
     /* cut == 0 would ask the mock for an empty response, which it rejects by
        design; the no-bytes case is covered by the timeout path instead. */
     for (cut = 1; cut <= get_stream.len; cut++) sweep_get(&get_stream, cut);
     for (cut = 1; cut <= list_stream.len; cut++) sweep_list(&list_stream, cut);
-    tiu_buf_free(&get_stream);
-    tiu_buf_free(&list_stream);
+    ti_buf_free(&get_stream);
+    ti_buf_free(&list_stream);
 }
 
 /* ------------------------------------------------------------------ */

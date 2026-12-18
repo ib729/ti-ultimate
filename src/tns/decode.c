@@ -6,45 +6,45 @@
 #include <time.h>
 #include <unistd.h>
 
-int tiu_tns_decode_entry(const tiu_zip_entry *e, const tiu_buf *stored,
-                         size_t limit, tiu_buf *out) {
+int ti_tns_decode_entry(const ti_zip_entry *e, const ti_buf *stored,
+                         size_t limit, ti_buf *out) {
     int rc;
 
     if (!e || !stored || !out) {
-        tiu_error_set(TIU_E_USAGE, "decode: needs an entry, its bytes and a buffer");
-        return TIU_E_USAGE;
+        ti_error_set(TI_E_USAGE, "decode: needs an entry, its bytes and a buffer");
+        return TI_E_USAGE;
     }
-    if (limit == 0) limit = TIU_TNS_MAX_PLAIN;
+    if (limit == 0) limit = TI_TNS_MAX_PLAIN;
 
     switch (e->method) {
     case 0:
-        return tiu_buf_append(out, stored->data, stored->len);
+        return ti_buf_append(out, stored->data, stored->len);
     case 8:
-        return tiu_inflate(stored->data, stored->len, limit, out);
+        return ti_inflate(stored->data, stored->len, limit, out);
     case 13: {
-        tiu_buf inner;
-        tiu_buf_init(&inner);
-        rc = tiu_m13_decode(stored->data, stored->len, &inner);
-        if (rc == TIU_OK) {
+        ti_buf inner;
+        ti_buf_init(&inner);
+        rc = ti_m13_decode(stored->data, stored->len, &inner);
+        if (rc == TI_OK) {
             /* A method-13 body is a raw-deflated TIXC token stream. Only expand
                it when it really is one; other bodies are already the payload. */
             if (inner.len >= 8 && memcmp(inner.data, "TIXC0100", 8) == 0) {
-                rc = tiu_tixc_decode(inner.data, inner.len, out);
+                rc = ti_tixc_decode(inner.data, inner.len, out);
             } else {
-                rc = tiu_buf_append(out, inner.data, inner.len);
+                rc = ti_buf_append(out, inner.data, inner.len);
             }
         }
-        tiu_buf_free(&inner);
+        ti_buf_free(&inner);
         return rc;
     }
     default:
-        tiu_error_set(TIU_E_FORMAT, "entry %s: compression method %u is not decodable",
+        ti_error_set(TI_E_FORMAT, "entry %s: compression method %u is not decodable",
                       e->name, (unsigned)e->method);
-        return TIU_E_FORMAT;
+        return TI_E_FORMAT;
     }
 }
 
-uint32_t tiu_tns_new_seed(void) {
+uint32_t ti_tns_new_seed(void) {
     /* Time, pid and the address of a local: enough entropy to stop two files
        from sharing a keystream, which is the only property that matters here.
        Override with --m13-seed when a fixed value is wanted. */

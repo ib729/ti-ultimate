@@ -5,56 +5,56 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TIU_VERSION "0.1.0"
+#define TI_VERSION "0.1.0"
 
 static int cmd_todo(int argc, char **argv) {
     (void)argc; (void)argv;
     fprintf(stderr, "ti: not implemented yet\n");
-    return TIU_E_USAGE;
+    return TI_E_USAGE;
 }
 
-static const tiu_cmd k_cmds[] = {
-    { "tns", "list",    "FILE",              "list container entries",              tiu_cmd_tns_list,    true },
-    { "tns", "ls",      "FILE",              "list container entries",              tiu_cmd_tns_list,    true },
-    { "tns", "info",    "FILE",              "show container metadata",             tiu_cmd_tns_info,    true },
-    { "tns", "extract", "FILE [-C DIR]",     "extract entries to a directory",      tiu_cmd_tns_extract, false },
-    { "tns", "create",  "DIR -o FILE",       "build a container from a directory",  tiu_cmd_tns_create,  false },
-    { "tns", "append",  "FILE ENTRY...",     "append files to a container",         tiu_cmd_tns_append,  false },
-    { "tns", "delete",  "FILE ENTRY...",     "remove entries from a container",     tiu_cmd_tns_delete,  false },
-    { "tns", "get",     "FILE ENTRY -o FILE","write one entry to stdout or a file", tiu_cmd_tns_get,     true },
-    { "tns", "verify",  "FILE",              "check structure and checksums",       tiu_cmd_tns_verify,  true },
-    { "tns", "repack",  "FILE -o FILE",      "rewrite a container without change",  tiu_cmd_tns_repack,  false },
-    { "tns", "new",     "INPUT... -o FILE",  "write a document from source",        tiu_cmd_tns_new,     false },
-    { "doc", "decode",  "FILE -o FILE",      "expand compressed document XML",      tiu_cmd_doc_decode,  true },
-    { "doc", "encode",  "FILE -o FILE",      "compress plain document XML",         tiu_cmd_doc_encode,  true },
-    { "doc", "show",    "FILE",              "print the document tree",             tiu_cmd_doc_show,    false },
-    { "doc", "pages",   "FILE",              "list pages and widgets",              tiu_cmd_doc_pages,   true },
-    { "doc", "settings","FILE [-f] [--set KEY VALUE ...]",                          "read or write document settings", tiu_cmd_doc_settings, false },
-    { "doc", "new",     "SOURCE... -o FILE", "build a document from sources",       tiu_cmd_doc_new,     true },
-    { "img", "list",    "FILE",              "list image resources",                tiu_cmd_img_list,    true },
-    { "img", "info",    "ENTRY",             "describe one image resource",         tiu_cmd_img_info,    true },
-    { "img", "extract", "FILE -o DIR",       "write image resources as PNG or BMP", tiu_cmd_img_extract, true },
-    { "img", "add",     "FILE --name N PNG", "add an image resource",               tiu_cmd_img_add,     false },
-    { "img", "rm",      "FILE --name N",     "remove an image resource",            tiu_cmd_img_rm,      false },
-    { "img", "convert", "IN -o OUT",         "convert between image encodings",     tiu_cmd_img_convert, true },
-    { "ndless", "create",  "ZEHN --stub FILE -o OUT", "wrap a native binary as a program", tiu_cmd_ndless_create, true },
-    { "ndless", "info",    "FILE",           "describe a native program",           tiu_cmd_ndless_info, true },
-    { "ndless", "extract", "FILE -o ZEHN",   "unwrap a native program",             tiu_cmd_ndless_extract, true },
-    { "dev", "list",    "",                  "list connected calculators",          tiu_cmd_dev_list,    true },
-    { "dev", "info",    "",                  "print the device descriptor",         tiu_cmd_dev_info,    true },
-    { "dev", "ls",      "[PATH]",            "list a device directory",             tiu_cmd_dev_ls,      true },
-    { "dev", "get",     "PATH [-o FILE] [-f]","copy a file from the device",         tiu_cmd_dev_get,     true },
-    { "dev", "put",     "FILE [-o PATH]",    "copy a file to the device",           tiu_cmd_dev_put,     true },
-    { "dev", "rm",      "PATH...",           "delete device files",                 tiu_cmd_dev_rm,      true },
-    { "dev", "mv",      "SRC DST",           "move or rename on the device",        tiu_cmd_dev_mv,      true },
-    { "dev", "mkdir",   "PATH",              "create a device directory",           tiu_cmd_dev_mkdir,   true },
-    { "dev", "df",      "",                  "show device storage usage",           tiu_cmd_dev_df,      true },
-    { "dev", "shot",    "[-o FILE]",         "capture the device screen",           tiu_cmd_dev_shot,    true },
-    { "dev", "key",     "KEY...",            "inject keypad input",                 tiu_cmd_dev_key,     true },
-    { "dev", "ping",    "",                  "check that the link is alive",        tiu_cmd_dev_ping,    true },
-    { "dev", "sendos",  "FILE",              "send an OS bundle to the device",     tiu_cmd_dev_sendos,  true },
-    { "flash", "info",  "IMAGE",             "describe a flash image",              tiu_cmd_flash_info,  true },
-    { "flash", "create","--model MODEL -o IMAGE", "assemble a flash image",         tiu_cmd_flash_create, true },
+static const ti_cmd k_cmds[] = {
+    { "tns", "list",    "FILE",              "list container entries",              ti_cmd_tns_list,    true },
+    { "tns", "ls",      "FILE",              "list container entries",              ti_cmd_tns_list,    true },
+    { "tns", "info",    "FILE",              "show container metadata",             ti_cmd_tns_info,    true },
+    { "tns", "extract", "FILE [-C DIR]",     "extract entries to a directory",      ti_cmd_tns_extract, false },
+    { "tns", "create",  "DIR -o FILE",       "build a container from a directory",  ti_cmd_tns_create,  false },
+    { "tns", "append",  "FILE ENTRY...",     "append files to a container",         ti_cmd_tns_append,  false },
+    { "tns", "delete",  "FILE ENTRY...",     "remove entries from a container",     ti_cmd_tns_delete,  false },
+    { "tns", "get",     "FILE ENTRY -o FILE","write one entry to stdout or a file", ti_cmd_tns_get,     true },
+    { "tns", "verify",  "FILE",              "check structure and checksums",       ti_cmd_tns_verify,  true },
+    { "tns", "repack",  "FILE -o FILE",      "rewrite a container without change",  ti_cmd_tns_repack,  false },
+    { "tns", "new",     "INPUT... -o FILE",  "write a document from source",        ti_cmd_tns_new,     false },
+    { "doc", "decode",  "FILE -o FILE",      "expand compressed document XML",      ti_cmd_doc_decode,  true },
+    { "doc", "encode",  "FILE -o FILE",      "compress plain document XML",         ti_cmd_doc_encode,  true },
+    { "doc", "show",    "FILE",              "print the document tree",             ti_cmd_doc_show,    false },
+    { "doc", "pages",   "FILE",              "list pages and widgets",              ti_cmd_doc_pages,   true },
+    { "doc", "settings","FILE [-f] [--set KEY VALUE ...]",                          "read or write document settings", ti_cmd_doc_settings, false },
+    { "doc", "new",     "SOURCE... -o FILE", "build a document from sources",       ti_cmd_doc_new,     true },
+    { "img", "list",    "FILE",              "list image resources",                ti_cmd_img_list,    true },
+    { "img", "info",    "ENTRY",             "describe one image resource",         ti_cmd_img_info,    true },
+    { "img", "extract", "FILE -o DIR",       "write image resources as PNG or BMP", ti_cmd_img_extract, true },
+    { "img", "add",     "FILE --name N PNG", "add an image resource",               ti_cmd_img_add,     false },
+    { "img", "rm",      "FILE --name N",     "remove an image resource",            ti_cmd_img_rm,      false },
+    { "img", "convert", "IN -o OUT",         "convert between image encodings",     ti_cmd_img_convert, true },
+    { "ndless", "create",  "ZEHN --stub FILE -o OUT", "wrap a native binary as a program", ti_cmd_ndless_create, true },
+    { "ndless", "info",    "FILE",           "describe a native program",           ti_cmd_ndless_info, true },
+    { "ndless", "extract", "FILE -o ZEHN",   "unwrap a native program",             ti_cmd_ndless_extract, true },
+    { "dev", "list",    "",                  "list connected calculators",          ti_cmd_dev_list,    true },
+    { "dev", "info",    "",                  "print the device descriptor",         ti_cmd_dev_info,    true },
+    { "dev", "ls",      "[PATH]",            "list a device directory",             ti_cmd_dev_ls,      true },
+    { "dev", "get",     "PATH [-o FILE] [-f]","copy a file from the device",         ti_cmd_dev_get,     true },
+    { "dev", "put",     "FILE [-o PATH]",    "copy a file to the device",           ti_cmd_dev_put,     true },
+    { "dev", "rm",      "PATH...",           "delete device files",                 ti_cmd_dev_rm,      true },
+    { "dev", "mv",      "SRC DST",           "move or rename on the device",        ti_cmd_dev_mv,      true },
+    { "dev", "mkdir",   "PATH",              "create a device directory",           ti_cmd_dev_mkdir,   true },
+    { "dev", "df",      "",                  "show device storage usage",           ti_cmd_dev_df,      true },
+    { "dev", "shot",    "[-o FILE]",         "capture the device screen",           ti_cmd_dev_shot,    true },
+    { "dev", "key",     "KEY...",            "inject keypad input",                 ti_cmd_dev_key,     true },
+    { "dev", "ping",    "",                  "check that the link is alive",        ti_cmd_dev_ping,    true },
+    { "dev", "sendos",  "FILE",              "send an OS bundle to the device",     ti_cmd_dev_sendos,  true },
+    { "flash", "info",  "IMAGE",             "describe a flash image",              ti_cmd_flash_info,  true },
+    { "flash", "create","--model MODEL -o IMAGE", "assemble a flash image",         ti_cmd_flash_create, true },
 };
 
 static size_t cmd_count(void) { return sizeof k_cmds / sizeof k_cmds[0]; }
@@ -99,7 +99,7 @@ static void usage_group(FILE *f, const char *group) {
     }
 }
 
-static void usage_cmd(FILE *f, const tiu_cmd *c) {
+static void usage_cmd(FILE *f, const ti_cmd *c) {
     fprintf(f, "usage: ti %s %s %s\n\n%s\n", c->group, c->verb,
             c->args ? c->args : "", c->summary);
     /* A listed verb with a real argument shape reads as working.  Say so here,
@@ -107,7 +107,7 @@ static void usage_cmd(FILE *f, const tiu_cmd *c) {
     if (c->fn == cmd_todo) fprintf(f, "\nthis command is not implemented yet.\n");
 }
 
-static const tiu_cmd *find_cmd(const char *group, const char *verb) {
+static const ti_cmd *find_cmd(const char *group, const char *verb) {
     size_t i;
     for (i = 0; i < cmd_count(); i++) {
         if (!strcmp(k_cmds[i].group, group) && !strcmp(k_cmds[i].verb, verb)) return &k_cmds[i];
@@ -126,10 +126,10 @@ static bool group_exists(const char *group) {
 int main(int argc, char **argv) {
     char **rest;
     int nrest = 0, i, rc;
-    const tiu_cmd *cmd;
+    const ti_cmd *cmd;
 
-    rest = tiu_alloc(sizeof(char *) * (size_t)(argc + 1));
-    if (!rest) { fprintf(stderr, "ti: out of memory\n"); return TIU_E_IO; }
+    rest = ti_alloc(sizeof(char *) * (size_t)(argc + 1));
+    if (!rest) { fprintf(stderr, "ti: out of memory\n"); return TI_E_IO; }
     rest[nrest++] = argv[0];
     /* Global options are only recognised before the group name, like git. Once
        the group appears, everything after it belongs to the command, so a
@@ -139,27 +139,27 @@ int main(int argc, char **argv) {
         if (!strcmp(a, "--")) { i++; break; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             usage_all(stdout);
-            tiu_free(rest);
-            return TIU_OK;
+            ti_free(rest);
+            return TI_OK;
         }
         if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
-            printf("ti %s\n", TIU_VERSION);
-            tiu_free(rest);
-            return TIU_OK;
+            printf("ti %s\n", TI_VERSION);
+            ti_free(rest);
+            return TI_OK;
         }
         /* Combined shorts, git style: -qn is -q -n. A lone - is stdin. */
         if (a[0] == '-' && a[1] != '-' && a[1] != '\0') {
             const char *p;
             for (p = a + 1; *p; p++) {
-                if (*p == 'q') tiu_g.verbose = -1;
-                else if (*p == 'v') tiu_g.verbose = 1;
-                else if (*p == 'n') tiu_g.dry_run = true;
-                else if (*p == 'h') { usage_all(stdout); tiu_free(rest); return TIU_OK; }
-                else if (*p == 'V') { printf("ti %s\n", TIU_VERSION); tiu_free(rest); return TIU_OK; }
+                if (*p == 'q') ti_g.verbose = -1;
+                else if (*p == 'v') ti_g.verbose = 1;
+                else if (*p == 'n') ti_g.dry_run = true;
+                else if (*p == 'h') { usage_all(stdout); ti_free(rest); return TI_OK; }
+                else if (*p == 'V') { printf("ti %s\n", TI_VERSION); ti_free(rest); return TI_OK; }
                 else {
                     fprintf(stderr, "ti: unknown global option: -%c\n", *p);
-                    tiu_free(rest);
-                    return TIU_E_USAGE;
+                    ti_free(rest);
+                    return TI_E_USAGE;
                 }
             }
             continue;
@@ -169,62 +169,62 @@ int main(int argc, char **argv) {
             && strcmp(a, "-n") && strcmp(a, "--dry-run")) {
             break;
         }
-        if (!strcmp(a, "--json")) tiu_g.json = true;
-        else if (!strcmp(a, "--no-color")) tiu_g.color = false;
-        else if (!strcmp(a, "-q") || !strcmp(a, "--quiet")) tiu_g.verbose = -1;
-        else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) tiu_g.verbose = 1;
-        else if (!strcmp(a, "-n") || !strcmp(a, "--dry-run")) tiu_g.dry_run = true;
+        if (!strcmp(a, "--json")) ti_g.json = true;
+        else if (!strcmp(a, "--no-color")) ti_g.color = false;
+        else if (!strcmp(a, "-q") || !strcmp(a, "--quiet")) ti_g.verbose = -1;
+        else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) ti_g.verbose = 1;
+        else if (!strcmp(a, "-n") || !strcmp(a, "--dry-run")) ti_g.dry_run = true;
     }
     for (; i < argc; i++) rest[nrest++] = argv[i];
 
     if (nrest < 2) {
         usage_all(stderr);
-        tiu_free(rest);
-        return TIU_E_USAGE;
+        ti_free(rest);
+        return TI_E_USAGE;
     }
     /* Say a group is unknown instead of printing an empty page for it, and
        keep --help from turning a typo into a success. */
     if (!group_exists(rest[1])) {
         fprintf(stderr, "ti: unknown command or group: %s\n", rest[1]);
         usage_all(stderr);
-        tiu_free(rest);
-        return TIU_E_USAGE;
+        ti_free(rest);
+        return TI_E_USAGE;
     }
 
     if (nrest == 2) {
         usage_group(stderr, rest[1]);
-        tiu_free(rest);
-        return TIU_E_USAGE;
+        ti_free(rest);
+        return TI_E_USAGE;
     }
     if (nrest == 3 && (!strcmp(rest[2], "-h") || !strcmp(rest[2], "--help"))) {
         usage_group(stdout, rest[1]);
-        tiu_free(rest);
-        return TIU_OK;
+        ti_free(rest);
+        return TI_OK;
     }
 
     cmd = find_cmd(rest[1], rest[2]);
     if (!cmd) {
         fprintf(stderr, "ti: unknown command: %s %s\n", rest[1], rest[2]);
         usage_group(stderr, rest[1]);
-        tiu_free(rest);
-        return TIU_E_USAGE;
+        ti_free(rest);
+        return TI_E_USAGE;
     }
-    if (tiu_want_help(nrest - 3, rest + 3)) {
+    if (ti_want_help(nrest - 3, rest + 3)) {
         usage_cmd(stdout, cmd);
-        tiu_free(rest);
-        return TIU_OK;
+        ti_free(rest);
+        return TI_OK;
     }
     /* --json promises one JSON document on stdout. A verb that cannot keep
        that promise must refuse, not print prose. */
-    if (tiu_g.json && !cmd->has_json) {
+    if (ti_g.json && !cmd->has_json) {
         fprintf(stderr, "ti: %s %s does not support --json\n", cmd->group, cmd->verb);
-        tiu_free(rest);
-        return TIU_E_USAGE;
+        ti_free(rest);
+        return TI_E_USAGE;
     }
 
-    tiu_error_clear();
+    ti_error_clear();
     rc = cmd->fn(nrest - 3, rest + 3);
-    if (rc != TIU_OK && tiu_err.msg[0]) fprintf(stderr, "ti: %s\n", tiu_err.msg);
-    tiu_free(rest);
+    if (rc != TI_OK && ti_err.msg[0]) fprintf(stderr, "ti: %s\n", ti_err.msg);
+    ti_free(rest);
     return rc;
 }

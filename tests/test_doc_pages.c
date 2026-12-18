@@ -45,8 +45,8 @@
 
 /* Declared in cli/commands.h; repeated so this test builds before the command
    table is wired. */
-int tiu_cmd_doc_pages(int argc, char **argv);
-int tiu_cmd_doc_new(int argc, char **argv);
+int ti_cmd_doc_pages(int argc, char **argv);
+int ti_cmd_doc_new(int argc, char **argv);
 
 #define FIXTURE "tests/fixtures/hello.tns"
 
@@ -402,7 +402,7 @@ static const char TWO_PROBLEMS[] =
 
 /* An entry whose stored bytes are exactly `data`. Method, CRC and size are
    passed in so a case can lie about any of them. */
-static void raw_item(tiu_zip_item *it, const char *name, uint16_t method, const void *data,
+static void raw_item(ti_zip_item *it, const char *name, uint16_t method, const void *data,
                      size_t len, uint32_t crc, uint32_t usize) {
     memset(it, 0, sizeof *it);
     snprintf(it->name, sizeof it->name, "%s", name);
@@ -414,31 +414,31 @@ static void raw_item(tiu_zip_item *it, const char *name, uint16_t method, const 
 }
 
 /* A stored XML member with an honest CRC and size. */
-static void xml_item(tiu_zip_item *it, const char *name, const char *xml) {
+static void xml_item(ti_zip_item *it, const char *name, const char *xml) {
     size_t len = strlen(xml);
 
-    raw_item(it, name, 0, xml, len, tiu_crc32(xml, len), (uint32_t)len);
+    raw_item(it, name, 0, xml, len, ti_crc32(xml, len), (uint32_t)len);
 }
 
 /* A method-13 member through the container's own encoder, so doc pages reads it
    back through the real decode path rather than through the bytes it wrote. */
-static bool m13_item(tiu_zip_item *it, tiu_buf *payload, const char *name, const char *xml) {
-    tiu_m13_header h;
+static bool m13_item(ti_zip_item *it, ti_buf *payload, const char *name, const char *xml) {
+    ti_m13_header h;
     size_t len = strlen(xml);
 
     memset(it, 0, sizeof *it);
-    if (tiu_m13_default_header(&h, 0x0BADF00Du) != TIU_OK) return false;
-    if (tiu_tns_build_doc_payload(xml, len, &h, payload) != TIU_OK) return false;
-    raw_item(it, name, 13, payload->data, payload->len, tiu_crc32(xml, len), (uint32_t)len);
+    if (ti_m13_default_header(&h, 0x0BADF00Du) != TI_OK) return false;
+    if (ti_tns_build_doc_payload(xml, len, &h, payload) != TI_OK) return false;
+    raw_item(it, name, 13, payload->data, payload->len, ti_crc32(xml, len), (uint32_t)len);
     return true;
 }
 
-static bool write_container(const char *path, const tiu_zip_item *items, size_t n) {
-    tiu_buf out;
+static bool write_container(const char *path, const ti_zip_item *items, size_t n) {
+    ti_buf out;
     bool ok;
 
-    tiu_buf_init(&out);
-    ok = tiu_zip_write(items, n, 0x0900u, &out) == TIU_OK;
+    ti_buf_init(&out);
+    ok = ti_zip_write(items, n, 0x0900u, &out) == TI_OK;
     if (ok) {
         FILE *f = fopen(path, "wb");
 
@@ -446,17 +446,17 @@ static bool write_container(const char *path, const tiu_zip_item *items, size_t 
         if (ok && out.len != 0) ok = fwrite(out.data, 1, out.len, f) == out.len;
         if (f != NULL) fclose(f);
     }
-    tiu_buf_free(&out);
+    ti_buf_free(&out);
     return ok;
 }
 
 /* Read a container the test wrote back through the real reader. */
-static bool open_doc(const char *path, tiu_buf *raw, tiu_zip *z) {
-    tiu_buf_init(raw);
+static bool open_doc(const char *path, ti_buf *raw, ti_zip *z) {
+    ti_buf_init(raw);
     memset(z, 0, sizeof *z);
-    if (tiu_buf_read_file(path, raw) != TIU_OK) return false;
-    if (tiu_zip_open(raw->data, raw->len, z) != TIU_OK) {
-        tiu_buf_free(raw);
+    if (ti_buf_read_file(path, raw) != TI_OK) return false;
+    if (ti_zip_open(raw->data, raw->len, z) != TI_OK) {
+        ti_buf_free(raw);
         return false;
     }
     return true;
@@ -476,25 +476,25 @@ static void test_pages_fixture(void) {
         printf("skip  %s not built\n", FIXTURE);
         return;
     }
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_OK, "hello.tns: no pages is not an error", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_OK, "hello.tns: no pages is not an error", rc, TI_OK);
     eq_str(got, "", "hello.tns: an empty page list prints nothing");
     free(got);
 
-    got = run_capture(tiu_cmd_doc_pages, 2, jargv, &rc);
-    ok_rc(rc == TIU_OK, "hello.tns --json succeeds", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 2, jargv, &rc);
+    ok_rc(rc == TI_OK, "hello.tns --json succeeds", rc, TI_OK);
     ok(got != NULL && json_document(got), "hello.tns --json is one JSON document");
     ok(got != NULL && strstr(got, "\"pages\": []") != NULL,
        "hello.tns --json carries an empty list");
     free(got);
-    tiu_g.json = false;
+    ti_g.json = false;
 }
 
 /* A container the test builds: the stored order is 10 then 2, so a verb that
    walks the directory lists the pages backwards. */
 static void test_pages_order_and_decoys(void) {
     char path[WORK_CAP];
-    tiu_zip_item items[3];
+    ti_zip_item items[3];
     char *argv[1], *jargv[2];
     char *got;
     int rc = -1;
@@ -506,8 +506,8 @@ static void test_pages_order_and_decoys(void) {
     ok(write_container(path, items, 3), "a container with Problem10 stored before Problem2");
 
     argv[0] = path;
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_OK, "pages of a two-problem document", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_OK, "pages of a two-problem document", rc, TI_OK);
     eq_str(got, TWO_PROBLEMS, "numeric problem order, one row per page");
     ok(got != NULL && strstr(got, "TI.Sym") == NULL, "a card inside <sym> is not a page");
     ok(got != NULL && strstr(got, "TI.Comment") == NULL, "a card inside a comment is not a page");
@@ -516,8 +516,8 @@ static void test_pages_order_and_decoys(void) {
 
     jargv[0] = path;
     jargv[1] = (char *)"--json";
-    got = run_capture(tiu_cmd_doc_pages, 2, jargv, &rc);
-    ok_rc(rc == TIU_OK, "pages --json on a two-problem document", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 2, jargv, &rc);
+    ok_rc(rc == TI_OK, "pages --json on a two-problem document", rc, TI_OK);
     ok(got != NULL && json_document(got), "pages --json is one JSON document");
     ok(got != NULL && strstr(got, "\"entry\": \"Problem2.xml\"") != NULL,
        "json names the entry a page came from");
@@ -529,42 +529,42 @@ static void test_pages_order_and_decoys(void) {
     ok(got != NULL && strstr(got, "TI.Fake") == NULL && strstr(got, "TI.Sym") == NULL,
        "json carries no decoy");
     free(got);
-    tiu_g.json = false;
+    ti_g.json = false;
 }
 
 /* The same pages through method 13: the decode path, not just the scanner. The
    TIXC stream cannot carry a comment, so this form is the clean one. */
 static void test_pages_method13(void) {
     char path[WORK_CAP];
-    tiu_zip_item items[3];
-    tiu_buf payloads[3];
+    ti_zip_item items[3];
+    ti_buf payloads[3];
     char *argv[1];
     char *got;
     size_t k;
     int rc = -1;
 
-    for (k = 0; k < 3; k++) tiu_buf_init(&payloads[k]);
+    for (k = 0; k < 3; k++) ti_buf_init(&payloads[k]);
     work(path, sizeof path, "encrypted.tns");
     if (m13_item(&items[0], &payloads[0], "Document.xml", DOC_XML)
             && m13_item(&items[1], &payloads[1], "Problem10.xml", PROB10_XML)
             && m13_item(&items[2], &payloads[2], "Problem2.xml", PROB2_XML)) {
         ok(write_container(path, items, 3), "a container of method-13 XML members");
         argv[0] = path;
-        got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-        ok_rc(rc == TIU_OK, "method-13 members decode like any other", rc, TIU_OK);
+        got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+        ok_rc(rc == TI_OK, "method-13 members decode like any other", rc, TI_OK);
         eq_str(got, TWO_PROBLEMS, "method-13 pages are the same pages");
         free(got);
     } else {
         ok(0, "encode method-13 XML members");
     }
-    for (k = 0; k < 3; k++) tiu_buf_free(&payloads[k]);
+    for (k = 0; k < 3; k++) ti_buf_free(&payloads[k]);
 }
 
 /* A container with no problem at all, and one with a broken entry that is not a
    problem: neither is doc pages' business. */
 static void test_pages_only_problems_are_read(void) {
     char path[WORK_CAP];
-    tiu_zip_item items[2];
+    ti_zip_item items[2];
     char *argv[1];
     char *got;
     int rc = -1;
@@ -574,8 +574,8 @@ static void test_pages_only_problems_are_read(void) {
     raw_item(&items[1], "notes.tno", 0, "junk", 4, 0xDEADBEEFu, 4u);
     ok(write_container(path, items, 2), "a container with no problem entry");
     argv[0] = path;
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_OK, "a document with no problem list succeeds", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_OK, "a document with no problem list succeeds", rc, TI_OK);
     eq_str(got, "", "a document with no problem list prints nothing");
     free(got);
 
@@ -585,8 +585,8 @@ static void test_pages_only_problems_are_read(void) {
     raw_item(&items[1], "img.bmp", 8, "not deflate", 11, 0x12345678u, 11u);
     ok(write_container(path, items, 2), "a container with a broken resource");
     argv[0] = path;
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_OK, "a broken resource is not read", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_OK, "a broken resource is not read", rc, TI_OK);
     free(got);
 }
 
@@ -594,7 +594,7 @@ static void test_pages_only_problems_are_read(void) {
    the entry named, never a crash and never a half-read list. */
 static void test_pages_damage(void) {
     char path[WORK_CAP];
-    tiu_zip_item items[2];
+    ti_zip_item items[2];
     static const uint8_t junk[8] = { 'j', 'u', 'n', 'k', 'j', 'u', 'n', 'k' };
     char *argv[1];
     char *got;
@@ -607,20 +607,20 @@ static void test_pages_damage(void) {
     work(path, sizeof path, "bad-crc.tns");
     xml_item(&items[0], "Document.xml", DOC_XML);
     raw_item(&items[1], "Problem1.xml", 0, PROB1_XML, len,
-             tiu_crc32(PROB1_XML, len) ^ 1u, (uint32_t)len);
+             ti_crc32(PROB1_XML, len) ^ 1u, (uint32_t)len);
     ok(write_container(path, items, 2), "a container whose problem CRC lies");
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_E_FORMAT, "a CRC that lies makes doc pages exit 3", rc, TIU_E_FORMAT);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_E_FORMAT, "a CRC that lies makes doc pages exit 3", rc, TI_E_FORMAT);
     free(got);
 
     /* A declared size that does not describe them either. */
     work(path, sizeof path, "bad-size.tns");
     xml_item(&items[0], "Document.xml", DOC_XML);
     raw_item(&items[1], "Problem1.xml", 0, PROB1_XML, len,
-             tiu_crc32(PROB1_XML, len), (uint32_t)len + 5u);
+             ti_crc32(PROB1_XML, len), (uint32_t)len + 5u);
     ok(write_container(path, items, 2), "a container whose problem size lies");
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_E_FORMAT, "a size that lies makes doc pages exit 3", rc, TIU_E_FORMAT);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_E_FORMAT, "a size that lies makes doc pages exit 3", rc, TI_E_FORMAT);
     free(got);
 
     /* A method-13 body that is not even a header. */
@@ -628,8 +628,8 @@ static void test_pages_damage(void) {
     xml_item(&items[0], "Document.xml", DOC_XML);
     raw_item(&items[1], "Problem1.xml", 13, junk, sizeof junk, 0u, 0u);
     ok(write_container(path, items, 2), "a container with a truncated method-13 member");
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_E_FORMAT, "a truncated method-13 member exits 3", rc, TIU_E_FORMAT);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_E_FORMAT, "a truncated method-13 member exits 3", rc, TI_E_FORMAT);
     free(got);
 
     /* A method-8 body that is not a deflate stream. */
@@ -637,8 +637,8 @@ static void test_pages_damage(void) {
     xml_item(&items[0], "Document.xml", DOC_XML);
     raw_item(&items[1], "Problem1.xml", 8, junk, sizeof junk, 0u, 0u);
     ok(write_container(path, items, 2), "a container with a broken method-8 member");
-    got = run_capture(tiu_cmd_doc_pages, 1, argv, &rc);
-    ok_rc(rc == TIU_E_FORMAT, "a broken method-8 member exits 3", rc, TIU_E_FORMAT);
+    got = run_capture(ti_cmd_doc_pages, 1, argv, &rc);
+    ok_rc(rc == TI_E_FORMAT, "a broken method-8 member exits 3", rc, TI_E_FORMAT);
     free(got);
 }
 
@@ -650,37 +650,37 @@ static void test_pages_contract(void) {
     char *got;
     int rc = -1;
 
-    got = run_capture(tiu_cmd_doc_pages, 0, NULL, &rc);
-    ok_rc(rc == TIU_E_USAGE, "pages with no file is a usage error", rc, TIU_E_USAGE);
+    got = run_capture(ti_cmd_doc_pages, 0, NULL, &rc);
+    ok_rc(rc == TI_E_USAGE, "pages with no file is a usage error", rc, TI_E_USAGE);
     free(got);
 
     one[0] = (char *)"--nonsense";
-    got = run_capture(tiu_cmd_doc_pages, 1, one, &rc);
-    ok_rc(rc == TIU_E_USAGE, "pages rejects an unknown option", rc, TIU_E_USAGE);
+    got = run_capture(ti_cmd_doc_pages, 1, one, &rc);
+    ok_rc(rc == TI_E_USAGE, "pages rejects an unknown option", rc, TI_E_USAGE);
     free(got);
 
-    got = run_capture(tiu_cmd_doc_pages, 2, two, &rc);
-    ok_rc(rc == TIU_E_USAGE, "pages rejects a second file", rc, TIU_E_USAGE);
+    got = run_capture(ti_cmd_doc_pages, 2, two, &rc);
+    ok_rc(rc == TI_E_USAGE, "pages rejects a second file", rc, TI_E_USAGE);
     free(got);
 
     work(absent, sizeof absent, "not-here.tns");
     one[0] = absent;
-    got = run_capture(tiu_cmd_doc_pages, 1, one, &rc);
-    ok_rc(rc == TIU_E_IO, "a missing file is an I/O error", rc, TIU_E_IO);
+    got = run_capture(ti_cmd_doc_pages, 1, one, &rc);
+    ok_rc(rc == TI_E_IO, "a missing file is an I/O error", rc, TI_E_IO);
     free(got);
 
     put_str("plain.tns", prose);
     work(plain, sizeof plain, "plain.tns");
     one[0] = plain;
-    got = run_capture(tiu_cmd_doc_pages, 1, one, &rc);
-    ok_rc(rc == TIU_E_FORMAT, "a text file is refused with exit 3", rc, TIU_E_FORMAT);
+    got = run_capture(ti_cmd_doc_pages, 1, one, &rc);
+    ok_rc(rc == TI_E_FORMAT, "a text file is refused with exit 3", rc, TI_E_FORMAT);
     free(got);
 
     /* "-" is the container on stdin, not a file named "-". */
     if (access(FIXTURE, R_OK) == 0) {
         one[0] = (char *)"-";
-        got = run_full(tiu_cmd_doc_pages, FIXTURE, 1, one, &rc);
-        ok_rc(rc == TIU_OK, "pages - reads the container from stdin", rc, TIU_OK);
+        got = run_full(ti_cmd_doc_pages, FIXTURE, 1, one, &rc);
+        ok_rc(rc == TI_OK, "pages - reads the container from stdin", rc, TI_OK);
         eq_str(got, "", "the stdin container answers with the same empty list");
         free(got);
     }
@@ -694,8 +694,8 @@ static void test_doc_new_roundtrip(void) {
     char doc[WORK_CAP], p2[WORK_CAP], p10[WORK_CAP], res[WORK_CAP], out[WORK_CAP];
     static const uint8_t bin[9] = { 0x00, 0x01, 0x02, 0x54, 0x49, 0x58, 0x43, 0xFF, 0x10 };
     char *argv[6], *vargv[1], *pargv[1], *jargv[7];
-    tiu_buf raw;
-    tiu_zip z;
+    ti_buf raw;
+    ti_zip z;
     char *got;
     int rc = -1, vrc = -1;
 
@@ -717,18 +717,18 @@ static void test_doc_new_roundtrip(void) {
     argv[3] = p2;
     argv[4] = (char *)"-o";
     argv[5] = out;
-    rc = tiu_cmd_doc_new(6, argv);
-    ok_rc(rc == TIU_OK, "doc new builds a container", rc, TIU_OK);
-    tiu_error_clear();
+    rc = ti_cmd_doc_new(6, argv);
+    ok_rc(rc == TI_OK, "doc new builds a container", rc, TI_OK);
+    ti_error_clear();
 
     vargv[0] = out;
-    got = run_capture(tiu_cmd_tns_verify, 1, vargv, &vrc);
-    ok_rc(vrc == TIU_OK, "what doc new wrote verifies", vrc, TIU_OK);
+    got = run_capture(ti_cmd_tns_verify, 1, vargv, &vrc);
+    ok_rc(vrc == TI_OK, "what doc new wrote verifies", vrc, TI_OK);
     free(got);
 
     pargv[0] = out;
-    got = run_capture(tiu_cmd_doc_pages, 1, pargv, &vrc);
-    ok_rc(vrc == TIU_OK, "doc pages reads what doc new wrote", vrc, TIU_OK);
+    got = run_capture(ti_cmd_doc_pages, 1, pargv, &vrc);
+    ok_rc(vrc == TI_OK, "doc pages reads what doc new wrote", vrc, TI_OK);
     eq_str(got, TWO_PROBLEMS, "the round trip keeps every page");
     free(got);
 
@@ -744,8 +744,8 @@ static void test_doc_new_roundtrip(void) {
             ok(z.entries[3].method == 8, "a resource travels as method 8");
             ok(z.version == 0x0900, "the default version stamp is 0900");
         }
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         ok(0, "the written container opens");
     }
@@ -762,12 +762,12 @@ static void test_doc_new_roundtrip(void) {
         vargs[4] = (char *)"--version";
         vargs[5] = (char *)"0500";
         vargs[6] = (char *)"-f";
-        rc = tiu_cmd_doc_new(7, vargs);
-        ok_rc(rc == TIU_OK, "doc new --version 0500", rc, TIU_OK);
+        rc = ti_cmd_doc_new(7, vargs);
+        ok_rc(rc == TI_OK, "doc new --version 0500", rc, TI_OK);
         if (open_doc(out, &raw, &z)) {
             ok(z.version == 0x0500, "the version stamp is the one asked for");
-            tiu_zip_close(&z);
-            tiu_buf_free(&raw);
+            ti_zip_close(&z);
+            ti_buf_free(&raw);
         }
     }
 
@@ -779,8 +779,8 @@ static void test_doc_new_roundtrip(void) {
     jargv[4] = out;
     jargv[5] = (char *)"-f";
     jargv[6] = (char *)"--json";
-    got = run_capture(tiu_cmd_doc_new, 7, jargv, &rc);
-    ok_rc(rc == TIU_OK, "doc new --json succeeds", rc, TIU_OK);
+    got = run_capture(ti_cmd_doc_new, 7, jargv, &rc);
+    ok_rc(rc == TI_OK, "doc new --json succeeds", rc, TI_OK);
     ok(got != NULL && json_document(got), "doc new --json is one JSON document");
     ok(got != NULL && strstr(got, "\"name\": \"Document.xml\"") != NULL,
        "the report names entry 0");
@@ -789,15 +789,15 @@ static void test_doc_new_roundtrip(void) {
     ok(got != NULL && strstr(got, "\"version\": \"0900\"") != NULL,
        "the report carries the version");
     free(got);
-    tiu_g.json = false;
+    ti_g.json = false;
 }
 
 /* Document.xml can come from a pipe; "-" is never anything else. */
 static void test_doc_new_stdin(void) {
     char doc[WORK_CAP], p2[WORK_CAP], out[WORK_CAP];
     char *argv[4];
-    tiu_buf raw;
-    tiu_zip z;
+    ti_buf raw;
+    ti_zip z;
     int rc = -1;
 
     work(doc, sizeof doc, "Document.xml");
@@ -812,16 +812,16 @@ static void test_doc_new_stdin(void) {
     argv[2] = (char *)"-o";
     argv[3] = out;
     {
-        char *got = run_full(tiu_cmd_doc_new, doc, 4, argv, &rc);
+        char *got = run_full(ti_cmd_doc_new, doc, 4, argv, &rc);
 
-        ok_rc(rc == TIU_OK, "doc new reads Document.xml from stdin", rc, TIU_OK);
+        ok_rc(rc == TI_OK, "doc new reads Document.xml from stdin", rc, TI_OK);
         free(got);
     }
     if (open_doc(out, &raw, &z)) {
         ok(z.count == 2 && strcmp(z.entries[0].name, "Document.xml") == 0,
            "the piped member is entry 0");
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     } else {
         ok(0, "the container written from stdin opens");
     }
@@ -842,29 +842,29 @@ static void test_doc_new_contract(void) {
     put_str("Problem2.xml", PROB2_XML);
     put_str("Weird.xml", PROB2_XML);
 
-    rc = tiu_cmd_doc_new(0, NULL);
-    ok_rc(rc == TIU_E_USAGE, "doc new with no arguments is a usage error", rc, TIU_E_USAGE);
-    tiu_error_clear();
+    rc = ti_cmd_doc_new(0, NULL);
+    ok_rc(rc == TI_E_USAGE, "doc new with no arguments is a usage error", rc, TI_E_USAGE);
+    ti_error_clear();
 
     /* Sources without a destination, and a destination without sources. */
     {
         char *a[] = { doc, p2 };
         char *b[] = { (char *)"-o", out };
 
-        rc = tiu_cmd_doc_new(2, a);
-        ok_rc(rc == TIU_E_USAGE, "doc new without -o is a usage error", rc, TIU_E_USAGE);
-        tiu_error_clear();
-        rc = tiu_cmd_doc_new(2, b);
-        ok_rc(rc == TIU_E_USAGE, "doc new without sources is a usage error", rc, TIU_E_USAGE);
-        tiu_error_clear();
+        rc = ti_cmd_doc_new(2, a);
+        ok_rc(rc == TI_E_USAGE, "doc new without -o is a usage error", rc, TI_E_USAGE);
+        ti_error_clear();
+        rc = ti_cmd_doc_new(2, b);
+        ok_rc(rc == TI_E_USAGE, "doc new without sources is a usage error", rc, TI_E_USAGE);
+        ti_error_clear();
     }
     /* A container is binary, so -o - is refused like its sibling verbs. */
     {
         char *a[] = { doc, p2, (char *)"-o", (char *)"-" };
 
-        rc = tiu_cmd_doc_new(4, a);
-        ok_rc(rc == TIU_E_USAGE, "doc new rejects -o -", rc, TIU_E_USAGE);
-        tiu_error_clear();
+        rc = ti_cmd_doc_new(4, a);
+        ok_rc(rc == TI_E_USAGE, "doc new rejects -o -", rc, TI_E_USAGE);
+        ti_error_clear();
     }
     /* A missing Document.xml, and a missing problem. */
     {
@@ -872,37 +872,37 @@ static void test_doc_new_contract(void) {
         char *b[] = { doc, (char *)"-o", out };
 
         unlink(out);
-        rc = tiu_cmd_doc_new(3, a);
-        ok_rc(rc == TIU_E_FORMAT, "doc new without Document.xml exits 3", rc, TIU_E_FORMAT);
-        tiu_error_clear();
-        rc = tiu_cmd_doc_new(3, b);
-        ok_rc(rc == TIU_E_FORMAT, "doc new without a problem exits 3", rc, TIU_E_FORMAT);
-        tiu_error_clear();
+        rc = ti_cmd_doc_new(3, a);
+        ok_rc(rc == TI_E_FORMAT, "doc new without Document.xml exits 3", rc, TI_E_FORMAT);
+        ti_error_clear();
+        rc = ti_cmd_doc_new(3, b);
+        ok_rc(rc == TI_E_FORMAT, "doc new without a problem exits 3", rc, TI_E_FORMAT);
+        ti_error_clear();
     }
     /* The same member twice, and a member named .xml that is not one ti knows. */
     {
         char *a[] = { doc, doc, p2, (char *)"-o", out };
         char *b[] = { doc, p2, weird, (char *)"-o", out };
 
-        rc = tiu_cmd_doc_new(5, a);
-        ok_rc(rc == TIU_E_FORMAT, "a duplicate member name exits 3", rc, TIU_E_FORMAT);
-        tiu_error_clear();
-        rc = tiu_cmd_doc_new(5, b);
-        ok_rc(rc == TIU_E_USAGE, "an XML name that is not a document member is usage", rc,
-              TIU_E_USAGE);
-        tiu_error_clear();
+        rc = ti_cmd_doc_new(5, a);
+        ok_rc(rc == TI_E_FORMAT, "a duplicate member name exits 3", rc, TI_E_FORMAT);
+        ti_error_clear();
+        rc = ti_cmd_doc_new(5, b);
+        ok_rc(rc == TI_E_USAGE, "an XML name that is not a document member is usage", rc,
+              TI_E_USAGE);
+        ti_error_clear();
     }
     /* An unknown option and a version that is not hex. */
     {
         char *a[] = { doc, p2, (char *)"-o", out, (char *)"--wat" };
         char *b[] = { doc, p2, (char *)"-o", out, (char *)"--version", (char *)"zz" };
 
-        rc = tiu_cmd_doc_new(5, a);
-        ok_rc(rc == TIU_E_USAGE, "doc new rejects an unknown option", rc, TIU_E_USAGE);
-        tiu_error_clear();
-        rc = tiu_cmd_doc_new(6, b);
-        ok_rc(rc == TIU_E_USAGE, "doc new rejects a version that is not hex", rc, TIU_E_USAGE);
-        tiu_error_clear();
+        rc = ti_cmd_doc_new(5, a);
+        ok_rc(rc == TI_E_USAGE, "doc new rejects an unknown option", rc, TI_E_USAGE);
+        ti_error_clear();
+        rc = ti_cmd_doc_new(6, b);
+        ok_rc(rc == TI_E_USAGE, "doc new rejects a version that is not hex", rc, TI_E_USAGE);
+        ti_error_clear();
     }
     /* A source that is not there at all is an I/O error. The name still has to
        look like a member, or the verb refuses the set before reading it. */
@@ -911,9 +911,9 @@ static void test_doc_new_contract(void) {
                       (char *)"-o", out };
 
         unlink(out);
-        rc = tiu_cmd_doc_new(4, a);
-        ok_rc(rc == TIU_E_IO, "a missing source is an I/O error", rc, TIU_E_IO);
-        tiu_error_clear();
+        rc = ti_cmd_doc_new(4, a);
+        ok_rc(rc == TI_E_IO, "a missing source is an I/O error", rc, TI_E_IO);
+        ti_error_clear();
     }
 
     /* An existing destination survives without -f, which is checked twice: the
@@ -928,12 +928,12 @@ static void test_doc_new_contract(void) {
         put_str("exists.tns", "do not lose me");
         before = stat(out, &st) == 0 ? st.st_size : 0;
         {
-            char *got = run_full(tiu_cmd_doc_new, "/dev/null", 4, a, &rc);
+            char *got = run_full(ti_cmd_doc_new, "/dev/null", 4, a, &rc);
 
             free(got);
         }
-        ok_rc(rc == TIU_E_USAGE, "an existing destination needs -f", rc, TIU_E_USAGE);
-        tiu_error_clear();
+        ok_rc(rc == TI_E_USAGE, "an existing destination needs -f", rc, TI_E_USAGE);
+        ti_error_clear();
         f = fopen(out, "rb");
         if (f != NULL) {
             size_t n = fread(keep, 1, sizeof keep - 1, f);
@@ -943,8 +943,8 @@ static void test_doc_new_contract(void) {
         }
         eq_str(keep, "do not lose me", "the existing file was not touched");
         ok(stat(out, &st) == 0 && st.st_size == before, "and neither did its size change");
-        rc = tiu_cmd_doc_new(5, b);
-        ok_rc(rc == TIU_OK, "doc new replaces an existing destination with -f", rc, TIU_OK);
+        rc = ti_cmd_doc_new(5, b);
+        ok_rc(rc == TI_OK, "doc new replaces an existing destination with -f", rc, TI_OK);
         ok(stat(out, &st) == 0 && st.st_size != before, "the replacement is a container");
     }
 
@@ -954,15 +954,15 @@ static void test_doc_new_contract(void) {
         char *b[] = { doc, p2, (char *)"-o", dry, (char *)"-n" };
 
         unlink(dry);
-        tiu_g.dry_run = true;
-        rc = tiu_cmd_doc_new(4, a);
-        tiu_g.dry_run = false;
-        ok_rc(rc == TIU_OK, "a dry run succeeds", rc, TIU_OK);
+        ti_g.dry_run = true;
+        rc = ti_cmd_doc_new(4, a);
+        ti_g.dry_run = false;
+        ok_rc(rc == TI_OK, "a dry run succeeds", rc, TI_OK);
         ok(access(dry, F_OK) != 0, "a dry run writes nothing");
-        rc = tiu_cmd_doc_new(5, b);
-        ok_rc(rc == TIU_OK, "doc new -n succeeds", rc, TIU_OK);
+        rc = ti_cmd_doc_new(5, b);
+        ok_rc(rc == TI_OK, "doc new -n succeeds", rc, TI_OK);
         ok(access(dry, F_OK) != 0, "-n writes nothing either");
-        tiu_g.dry_run = false;
+        ti_g.dry_run = false;
     }
 }
 

@@ -3,9 +3,9 @@
  * Codec level: hand-built ground-truth bytes for both native encodings,
  * encode/decode round trips, every truncation offset, header corruptions,
  * and a structural parse of the PNG we emit. Container and command level:
- * synthetic documents built with tiu_zip_write (stored and deflated members,
+ * synthetic documents built with ti_zip_write (stored and deflated members,
  * mixed-case suffixes, CRC and size lies, method-13 images, duplicate and
- * hostile output names), then the real tiu_cmd_img_* entry points with the
+ * hostile output names), then the real ti_cmd_img_* entry points with the
  * argv shape main.c produces.
  */
 #include "cli.h"
@@ -81,23 +81,23 @@ static void capture_start(void) {
 
 static char *capture_stop(void) {
     FILE *f;
-    tiu_buf b;
+    ti_buf b;
     char *text;
 
     fflush(stdout);
     dup2(saved_stdout, 1);
     close(saved_stdout);
     saved_stdout = -1;
-    tiu_buf_init(&b);
+    ti_buf_init(&b);
     f = fopen(cap_path, "rb");
     if (f) {
         char chunk[4096];
         size_t got;
-        while ((got = fread(chunk, 1, sizeof chunk, f)) > 0) tiu_buf_append(&b, chunk, got);
+        while ((got = fread(chunk, 1, sizeof chunk, f)) > 0) ti_buf_append(&b, chunk, got);
         fclose(f);
     }
     unlink(cap_path);
-    if (tiu_buf_append(&b, "", 1) != TIU_OK) exit(1);
+    if (ti_buf_append(&b, "", 1) != TI_OK) exit(1);
     text = (char *)b.data;
     return text;
 }
@@ -128,37 +128,37 @@ typedef struct {
 /* Build a document container the way luna does: Document.xml first, a real
    CRC-32 and usize per entry, raw deflate for method-8 payloads. */
 static void build_container(const char *path, const c_item *items, size_t n, uint16_t version) {
-    tiu_zip_item *it = tiu_zalloc(n * sizeof *it);
-    tiu_buf *deflated = tiu_zalloc(n * sizeof *deflated);
-    tiu_buf out;
+    ti_zip_item *it = ti_zalloc(n * sizeof *it);
+    ti_buf *deflated = ti_zalloc(n * sizeof *deflated);
+    ti_buf out;
     size_t i;
 
     if (!it || !deflated) exit(1);
-    tiu_buf_init(&out);
+    ti_buf_init(&out);
     for (i = 0; i < n; i++) {
         snprintf(it[i].name, sizeof it[i].name, "%s", items[i].name);
         it[i].method = items[i].method;
         if (items[i].method == 8) {
-            tiu_buf_init(&deflated[i]);
-            if (tiu_deflate(items[i].data, items[i].len, 9, &deflated[i]) != TIU_OK) exit(1);
+            ti_buf_init(&deflated[i]);
+            if (ti_deflate(items[i].data, items[i].len, 9, &deflated[i]) != TI_OK) exit(1);
             it[i].data = deflated[i].data;
             it[i].size = deflated[i].len;
         } else {
             it[i].data = items[i].data;
             it[i].size = items[i].len;
         }
-        it[i].crc32 = tiu_crc32(items[i].data, items[i].len);
+        it[i].crc32 = ti_crc32(items[i].data, items[i].len);
         it[i].usize = (uint32_t)items[i].len;
     }
-    if (tiu_zip_write(it, n, version, &out) != TIU_OK) {
-        printf("FAIL  tiu_zip_write for %s: %s\n", path, tiu_error_str());
+    if (ti_zip_write(it, n, version, &out) != TI_OK) {
+        printf("FAIL  ti_zip_write for %s: %s\n", path, ti_error_str());
         exit(1);
     }
     write_file(path, out.data, out.len);
-    tiu_buf_free(&out);
-    for (i = 0; i < n; i++) tiu_buf_free(&deflated[i]);
-    tiu_free(deflated);
-    tiu_free(it);
+    ti_buf_free(&out);
+    for (i = 0; i < n; i++) ti_buf_free(&deflated[i]);
+    ti_free(deflated);
+    ti_free(it);
 }
 
 static const char DOC_XML[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -213,15 +213,15 @@ static void make_bmp72(void) {
     memset(bmp72, 0, sizeof bmp72);
     bmp72[0] = 'B';
     bmp72[1] = 'M';
-    tiu_wr32le(bmp72 + 2, 72);            /* bfSize = 54 + 3*2*3 */
-    tiu_wr32le(bmp72 + 10, 54);           /* bfOffBits */
-    tiu_wr32le(bmp72 + 14, 40);           /* biSize */
-    tiu_wr32le(bmp72 + 18, 3);            /* biWidth */
-    tiu_wr32le(bmp72 + 22, 2);            /* biHeight, positive */
-    tiu_wr16le(bmp72 + 26, 1);            /* biPlanes */
-    tiu_wr16le(bmp72 + 28, 16);           /* biBitCount */
-    tiu_wr32le(bmp72 + 30, 0x00010007u);  /* biCompression, TI private */
-    tiu_wr32le(bmp72 + 34, 18);           /* biSizeImage = 3*w*h */
+    ti_wr32le(bmp72 + 2, 72);            /* bfSize = 54 + 3*2*3 */
+    ti_wr32le(bmp72 + 10, 54);           /* bfOffBits */
+    ti_wr32le(bmp72 + 14, 40);           /* biSize */
+    ti_wr32le(bmp72 + 18, 3);            /* biWidth */
+    ti_wr32le(bmp72 + 22, 2);            /* biHeight, positive */
+    ti_wr16le(bmp72 + 26, 1);            /* biPlanes */
+    ti_wr16le(bmp72 + 28, 16);           /* biBitCount */
+    ti_wr32le(bmp72 + 30, 0x00010007u);  /* biCompression, TI private */
+    ti_wr32le(bmp72 + 34, 18);           /* biSizeImage = 3*w*h */
     memcpy(bmp72 + 54, words, sizeof words);
     memcpy(bmp72 + 66, alpha, sizeof alpha);
 }
@@ -241,19 +241,19 @@ static void make_blob32(void) {
     };
 
     memset(blob32, 0, sizeof blob32);
-    tiu_wr32le(blob32 + 0, 3);    /* width */
-    tiu_wr32le(blob32 + 4, 2);    /* height */
-    tiu_wr32le(blob32 + 12, 6);   /* stride = 2*w */
-    tiu_wr16le(blob32 + 16, 16);  /* bpp */
-    tiu_wr16le(blob32 + 18, 1);   /* planes */
+    ti_wr32le(blob32 + 0, 3);    /* width */
+    ti_wr32le(blob32 + 4, 2);    /* height */
+    ti_wr32le(blob32 + 12, 6);   /* stride = 2*w */
+    ti_wr16le(blob32 + 16, 16);  /* bpp */
+    ti_wr16le(blob32 + 18, 1);   /* planes */
     memcpy(blob32 + 20, words, sizeof words);
 }
 
-static void img_from_px(tiu_img *img, uint32_t w, uint32_t h, const uint32_t *px) {
+static void img_from_px(ti_img *img, uint32_t w, uint32_t h, const uint32_t *px) {
     memset(img, 0, sizeof *img);
     img->width = w;
     img->height = h;
-    img->rgba = tiu_zalloc((size_t)w * h * sizeof(uint32_t));
+    img->rgba = ti_zalloc((size_t)w * h * sizeof(uint32_t));
     if (!img->rgba) exit(1);
     memcpy(img->rgba, px, (size_t)w * h * sizeof(uint32_t));
 }
@@ -261,8 +261,8 @@ static void img_from_px(tiu_img *img, uint32_t w, uint32_t h, const uint32_t *px
 /* ---- codec: TI BMP ---- */
 
 static void test_bmp_codec(void) {
-    tiu_img img, back;
-    tiu_buf enc;
+    ti_img img, back;
+    ti_buf enc;
     uint32_t expect[6];
     size_t i;
     int rc;
@@ -271,37 +271,37 @@ static void test_bmp_codec(void) {
     img_from_px(&img, 3, 2, PX6);
     for (i = 0; i < 6; i++) quant_expect(PX6[i], 1, &expect[i]);
 
-    tiu_buf_init(&enc);
-    rc = tiu_img_bmp_encode(&img, &enc);
-    ok(rc == TIU_OK, "bmp encode succeeds");
+    ti_buf_init(&enc);
+    rc = ti_img_bmp_encode(&img, &enc);
+    ok(rc == TI_OK, "bmp encode succeeds");
     ok(enc.len == BMP72_LEN, "bmp encode emits exactly 72 bytes");
     ok(enc.len == BMP72_LEN && memcmp(enc.data, bmp72, BMP72_LEN) == 0,
        "bmp encode matches the hand-built file");
 
-    rc = tiu_img_bmp_decode(bmp72, BMP72_LEN, &back);
-    ok(rc == TIU_OK, "hand-built bmp decodes");
+    rc = ti_img_bmp_decode(bmp72, BMP72_LEN, &back);
+    ok(rc == TI_OK, "hand-built bmp decodes");
     ok(back.width == 3 && back.height == 2, "hand-built bmp is 3x2");
     ok(back.rgba && memcmp(back.rgba, expect, sizeof expect) == 0,
        "hand-built bmp pixels quantize as documented");
-    tiu_img_free(&back);
+    ti_img_free(&back);
 
-    rc = tiu_img_bmp_decode(enc.data, enc.len, &back);
-    ok(rc == TIU_OK, "encoded bmp decodes");
+    rc = ti_img_bmp_decode(enc.data, enc.len, &back);
+    ok(rc == TI_OK, "encoded bmp decodes");
     ok(back.rgba && memcmp(back.rgba, expect, sizeof expect) == 0,
        "decode(encode(x)) is the quantized image");
 
     /* Idempotence: re-encoding the decoded image reproduces the same bytes. */
     {
-        tiu_buf again;
-        tiu_buf_init(&again);
-        ok(tiu_img_bmp_encode(&back, &again) == TIU_OK, "re-encode succeeds");
+        ti_buf again;
+        ti_buf_init(&again);
+        ok(ti_img_bmp_encode(&back, &again) == TI_OK, "re-encode succeeds");
         ok(again.len == enc.len && memcmp(again.data, enc.data, enc.len) == 0,
            "encode(decode(encode(x))) == encode(x)");
-        tiu_buf_free(&again);
+        ti_buf_free(&again);
     }
-    tiu_img_free(&back);
-    tiu_img_free(&img);
-    tiu_buf_free(&enc);
+    ti_img_free(&back);
+    ti_img_free(&img);
+    ti_buf_free(&enc);
 }
 
 static void test_bmp_exact_roundtrip(void) {
@@ -310,64 +310,64 @@ static void test_bmp_exact_roundtrip(void) {
     static const uint32_t exact[4] = {
         0x00000000u, 0xFFFFFFFFu, 0xFF0000FFu, 0x0000FF00u
     };
-    tiu_img img, back;
-    tiu_buf enc;
+    ti_img img, back;
+    ti_buf enc;
     int rc;
 
     img_from_px(&img, 2, 2, exact);
-    tiu_buf_init(&enc);
-    ok(tiu_img_bmp_encode(&img, &enc) == TIU_OK, "exact-palette encode");
-    rc = tiu_img_bmp_decode(enc.data, enc.len, &back);
-    ok(rc == TIU_OK, "exact-palette decode");
+    ti_buf_init(&enc);
+    ok(ti_img_bmp_encode(&img, &enc) == TI_OK, "exact-palette encode");
+    rc = ti_img_bmp_decode(enc.data, enc.len, &back);
+    ok(rc == TI_OK, "exact-palette decode");
     ok(back.rgba && memcmp(back.rgba, exact, sizeof exact) == 0,
        "representable pixels round trip exactly");
-    tiu_img_free(&back);
-    tiu_img_free(&img);
-    tiu_buf_free(&enc);
+    ti_img_free(&back);
+    ti_img_free(&img);
+    ti_buf_free(&enc);
 
     /* A 1x1 image is the smallest legal BMP. */
     {
         static const uint32_t one[1] = { 0xFF0000FFu };
-        tiu_buf small;
-        tiu_buf_init(&small);
+        ti_buf small;
+        ti_buf_init(&small);
         img_from_px(&img, 1, 1, one);
-        ok(tiu_img_bmp_encode(&img, &small) == TIU_OK, "1x1 encode");
+        ok(ti_img_bmp_encode(&img, &small) == TI_OK, "1x1 encode");
         ok(small.len == 54 + 3, "1x1 encode is 57 bytes");
-        rc = tiu_img_bmp_decode(small.data, small.len, &back);
-        ok(rc == TIU_OK && back.width == 1 && back.height == 1, "1x1 decode");
-        ok(rc == TIU_OK && back.rgba && back.rgba[0] == one[0], "1x1 pixel round trip");
-        tiu_img_free(&back);
-        tiu_img_free(&img);
-        tiu_buf_free(&small);
+        rc = ti_img_bmp_decode(small.data, small.len, &back);
+        ok(rc == TI_OK && back.width == 1 && back.height == 1, "1x1 decode");
+        ok(rc == TI_OK && back.rgba && back.rgba[0] == one[0], "1x1 pixel round trip");
+        ti_img_free(&back);
+        ti_img_free(&img);
+        ti_buf_free(&small);
     }
 }
 
 static void test_bmp_reject(void) {
     uint8_t bad[BMP72_LEN + 4];
-    tiu_img img;
+    ti_img img;
     size_t cut;
 
     make_bmp72();
 
     /* Every truncation must be rejected, not crash. */
     for (cut = 0; cut < BMP72_LEN; cut++) {
-        int rc = tiu_img_bmp_decode(bmp72, cut, &img);
-        okf(rc == TIU_E_FORMAT, "bmp truncated at %zu is rejected", cut);
-        tiu_img_free(&img);
+        int rc = ti_img_bmp_decode(bmp72, cut, &img);
+        okf(rc == TI_E_FORMAT, "bmp truncated at %zu is rejected", cut);
+        ti_img_free(&img);
     }
     /* One byte of slack behind a complete payload is tolerated. */
     memcpy(bad, bmp72, BMP72_LEN);
     bad[BMP72_LEN] = 0xAA;
-    ok(tiu_img_bmp_decode(bad, BMP72_LEN + 1, &img) == TIU_OK, "trailing byte tolerated");
-    tiu_img_free(&img);
+    ok(ti_img_bmp_decode(bad, BMP72_LEN + 1, &img) == TI_OK, "trailing byte tolerated");
+    ti_img_free(&img);
 
     /* Single flipped bytes across every header field. */
 #define FLIP(off, what) do {                                            \
         memcpy(bad, bmp72, BMP72_LEN);                                  \
         bad[off] = (uint8_t)(bad[off] ^ 0xFF);                          \
-        ok(tiu_img_bmp_decode(bad, BMP72_LEN, &img) == TIU_E_FORMAT,    \
+        ok(ti_img_bmp_decode(bad, BMP72_LEN, &img) == TI_E_FORMAT,    \
            what);                                                       \
-        tiu_img_free(&img);                                             \
+        ti_img_free(&img);                                             \
     } while (0)
     FLIP(0,  "flipped magic rejected");
     FLIP(2,  "flipped bfSize rejected");
@@ -398,31 +398,31 @@ static void test_bmp_reject(void) {
         for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
             memcpy(bad, bmp72, BMP72_LEN);
             memcpy(bad + cases[k].off, cases[k].b, 4);
-            ok(tiu_img_bmp_decode(bad, BMP72_LEN, &img) == TIU_E_FORMAT, cases[k].what);
-            tiu_img_free(&img);
+            ok(ti_img_bmp_decode(bad, BMP72_LEN, &img) == TI_E_FORMAT, cases[k].what);
+            ti_img_free(&img);
         }
     }
 
     /* Negative dimensions: the TI variant is strictly top-down positive. */
     memcpy(bad, bmp72, BMP72_LEN);
-    tiu_wr32le(bad + 22, 0xFFFFFFFEu);
-    ok(tiu_img_bmp_decode(bad, BMP72_LEN, &img) == TIU_E_FORMAT, "negative height refused");
-    tiu_img_free(&img);
+    ti_wr32le(bad + 22, 0xFFFFFFFEu);
+    ok(ti_img_bmp_decode(bad, BMP72_LEN, &img) == TI_E_FORMAT, "negative height refused");
+    ti_img_free(&img);
 
     /* Pixel-count overflow must fail before any allocation. */
     {
-        uint8_t *big = tiu_zalloc(BMP72_LEN);
+        uint8_t *big = ti_zalloc(BMP72_LEN);
         ok(big != NULL, "scratch alloc for the overflow test");
         if (big) {
             memcpy(big, bmp72, BMP72_LEN);
-            tiu_wr32le(big + 18, 4097);
-            tiu_wr32le(big + 22, 4096);
-            tiu_wr32le(big + 34, 3u * 4097u * 4096u);
-            tiu_wr32le(big + 2, 54u + 3u * 4097u * 4096u);
-            ok(tiu_img_bmp_decode(big, BMP72_LEN, &img) == TIU_E_FORMAT,
+            ti_wr32le(big + 18, 4097);
+            ti_wr32le(big + 22, 4096);
+            ti_wr32le(big + 34, 3u * 4097u * 4096u);
+            ti_wr32le(big + 2, 54u + 3u * 4097u * 4096u);
+            ok(ti_img_bmp_decode(big, BMP72_LEN, &img) == TI_E_FORMAT,
                "over-cap pixel count refused");
-            tiu_img_free(&img);
-            tiu_free(big);
+            ti_img_free(&img);
+            ti_free(big);
         }
     }
 }
@@ -430,8 +430,8 @@ static void test_bmp_reject(void) {
 /* ---- codec: inline Lua blob ---- */
 
 static void test_inline_codec(void) {
-    tiu_img img, back;
-    tiu_buf enc;
+    ti_img img, back;
+    ti_buf enc;
     uint32_t expect[6];
     size_t i;
     int rc;
@@ -440,9 +440,9 @@ static void test_inline_codec(void) {
     img_from_px(&img, 3, 2, PX6);
     for (i = 0; i < 6; i++) quant_expect(PX6[i], 0, &expect[i]);
 
-    tiu_buf_init(&enc);
-    rc = tiu_img_inline_encode(&img, &enc);
-    ok(rc == TIU_OK, "inline encode succeeds");
+    ti_buf_init(&enc);
+    rc = ti_img_inline_encode(&img, &enc);
+    ok(rc == TI_OK, "inline encode succeeds");
     ok(enc.len == BLOB32_LEN, "inline encode emits exactly 32 bytes");
     ok(enc.len == BLOB32_LEN && memcmp(enc.data, blob32, BLOB32_LEN) == 0,
        "inline encode matches the hand-built blob");
@@ -450,78 +450,78 @@ static void test_inline_codec(void) {
     /* The blob stores one alpha bit: fold it before comparing. */
     for (i = 0; i < 6; i++) expect[i] = (expect[i] & 0xFFFFFF00u)
                                             | ((PX6[i] & 0xFF) == 255 ? 0xFFu : 0x00u);
-    rc = tiu_img_inline_decode(blob32, BLOB32_LEN, &back);
-    ok(rc == TIU_OK, "hand-built blob decodes");
+    rc = ti_img_inline_decode(blob32, BLOB32_LEN, &back);
+    ok(rc == TI_OK, "hand-built blob decodes");
     ok(back.width == 3 && back.height == 2, "hand-built blob is 3x2");
     ok(back.rgba && memcmp(back.rgba, expect, sizeof expect) == 0,
        "hand-built blob pixels quantize as documented");
     ok(back.rgba && (back.rgba[1] & 0xFF) == 0,
        "intermediate alpha is folded away: 128 reads as transparent");
     ok(back.rgba && (back.rgba[5] & 0xFF) == 255, "opaque pixel keeps alpha 255");
-    tiu_img_free(&back);
+    ti_img_free(&back);
 
     /* Round trip through the lossy encoder is stable. */
-    rc = tiu_img_inline_decode(enc.data, enc.len, &back);
-    ok(rc == TIU_OK, "encoded blob decodes");
+    rc = ti_img_inline_decode(enc.data, enc.len, &back);
+    ok(rc == TI_OK, "encoded blob decodes");
     {
-        tiu_buf again;
-        tiu_buf_init(&again);
-        ok(tiu_img_inline_encode(&back, &again) == TIU_OK, "inline re-encode");
+        ti_buf again;
+        ti_buf_init(&again);
+        ok(ti_img_inline_encode(&back, &again) == TI_OK, "inline re-encode");
         ok(again.len == enc.len && memcmp(again.data, enc.data, enc.len) == 0,
            "inline encode(decode(encode(x))) == encode(x)");
-        tiu_buf_free(&again);
+        ti_buf_free(&again);
     }
-    tiu_img_free(&back);
-    tiu_img_free(&img);
-    tiu_buf_free(&enc);
+    ti_img_free(&back);
+    ti_img_free(&img);
+    ti_buf_free(&enc);
 
     /* Fully opaque images round trip exactly. */
     {
         static const uint32_t opq[2] = { 0x112233FFu, 0xFFEEDDFFu };
         uint32_t want[2];
-        tiu_buf e2;
-        tiu_img b2;
+        ti_buf e2;
+        ti_img b2;
 
         quant_expect(opq[0], 0, &want[0]);
         quant_expect(opq[1], 0, &want[1]);
         img_from_px(&img, 2, 1, opq);
-        tiu_buf_init(&e2);
-        ok(tiu_img_inline_encode(&img, &e2) == TIU_OK, "opaque inline encode");
-        rc = tiu_img_inline_decode(e2.data, e2.len, &b2);
-        ok(rc == TIU_OK, "opaque inline decode");
+        ti_buf_init(&e2);
+        ok(ti_img_inline_encode(&img, &e2) == TI_OK, "opaque inline encode");
+        rc = ti_img_inline_decode(e2.data, e2.len, &b2);
+        ok(rc == TI_OK, "opaque inline decode");
         ok(b2.rgba && memcmp(b2.rgba, want, sizeof want) == 0,
            "opaque inline round trip");
-        tiu_img_free(&b2);
-        tiu_img_free(&img);
-        tiu_buf_free(&e2);
+        ti_img_free(&b2);
+        ti_img_free(&img);
+        ti_buf_free(&e2);
     }
 }
 
 static void test_inline_reject(void) {
     uint8_t bad[BLOB32_LEN + 2];
-    tiu_img img;
+    ti_img img;
     size_t cut;
 
     make_blob32();
 
     for (cut = 0; cut < BLOB32_LEN; cut++) {
-        int rc = tiu_img_inline_decode(blob32, cut, &img);
-        okf(rc == TIU_E_FORMAT, "blob truncated at %zu is rejected", cut);
-        tiu_img_free(&img);
+        int rc = ti_img_inline_decode(blob32, cut, &img);
+        okf(rc == TI_E_FORMAT, "blob truncated at %zu is rejected", cut);
+        ti_img_free(&img);
     }
     /* The length must be exact: one byte too many is malformed. */
     memcpy(bad, blob32, BLOB32_LEN);
     bad[BLOB32_LEN] = 0;
-    ok(tiu_img_inline_decode(bad, BLOB32_LEN + 1, &img) == TIU_E_FORMAT,
+    ok(ti_img_inline_decode(bad, BLOB32_LEN + 1, &img) == TI_E_FORMAT,
        "trailing byte after a blob refused");
-    tiu_img_free(&img);
+    ti_img_free(&img);
 
 #define FLIP_I(off, what) do {                                          \
         memcpy(bad, blob32, BLOB32_LEN);                                \
         bad[off] = (uint8_t)(bad[off] ^ 0xFF);                          \
-        ok(tiu_img_inline_decode(bad, BLOB32_LEN, &img) == TIU_E_FORMAT,\
+        ok(ti_img_inline_decode(bad, BLOB32_LEN, &img) == TI_E_FORMAT,\
            what);                                                       \
-        tiu_img_free(&img);                                             \
+        ti_img_free(&img);                                             \
     } while (0)
     FLIP_I(8,  "nonzero alignment byte refused");
     FLIP_I(9,  "nonzero flags byte refused");
@@ -538,21 +538,21 @@ static void test_inline_reject(void) {
     {
         uint8_t variant[BLOB32_LEN];
         memcpy(variant, blob32, BLOB32_LEN);
-        tiu_wr16le(variant + 18, 0);
-        ok(tiu_img_inline_decode(variant, BLOB32_LEN, &img) == TIU_E_FORMAT,
+        ti_wr16le(variant + 18, 0);
+        ok(ti_img_inline_decode(variant, BLOB32_LEN, &img) == TI_E_FORMAT,
            "png2tiimage variant (planes 0) refused");
-        tiu_img_free(&img);
+        ti_img_free(&img);
     }
     /* Dimension overflow. */
     {
         uint8_t big[BLOB32_LEN];
         memcpy(big, blob32, BLOB32_LEN);
-        tiu_wr32le(big + 0, 65536);
-        tiu_wr32le(big + 4, 65536);
-        tiu_wr32le(big + 12, 2 * 65536u);
-        ok(tiu_img_inline_decode(big, BLOB32_LEN, &img) == TIU_E_FORMAT,
+        ti_wr32le(big + 0, 65536);
+        ti_wr32le(big + 4, 65536);
+        ti_wr32le(big + 12, 2 * 65536u);
+        ok(ti_img_inline_decode(big, BLOB32_LEN, &img) == TI_E_FORMAT,
            "over-cap blob refused");
-        tiu_img_free(&img);
+        ti_img_free(&img);
     }
 }
 
@@ -563,16 +563,16 @@ static void test_inline_reject(void) {
 static int png_expect(const char *what, const uint8_t *d, size_t len,
                       uint32_t ew, uint32_t eh, const uint32_t *px) {
     size_t pos = 8, idat_count = 0;
-    tiu_buf idat, rows;
+    ti_buf idat, rows;
     int good = 1;
 
     if (len < 8 || memcmp(d, "\x89PNG\r\n\x1a\n", 8) != 0) {
         printf("FAIL  %s: bad signature\n", what);
         return 0;
     }
-    tiu_buf_init(&idat);
+    ti_buf_init(&idat);
     while (pos + 12 <= len) {
-        uint32_t n = tiu_rd32be(d + pos);
+        uint32_t n = ti_rd32be(d + pos);
         const char *type = (const char *)d + pos + 4;
         const uint8_t *data = d + pos + 8;
         uLong crc;
@@ -581,20 +581,20 @@ static int png_expect(const char *what, const uint8_t *d, size_t len,
         crc = crc32(0L, Z_NULL, 0);
         crc = crc32(crc, (const Bytef *)type, 4);
         if (n) crc = crc32(crc, (const Bytef *)data, n);
-        if ((uint32_t)crc != tiu_rd32be(data + n)) {
+        if ((uint32_t)crc != ti_rd32be(data + n)) {
             printf("FAIL  %s: %.4s chunk CRC\n", what, type);
             good = 0;
             break;
         }
         if (!memcmp(type, "IHDR", 4)) {
-            if (n != 13 || tiu_rd32be(data) != ew || tiu_rd32be(data + 4) != eh
+            if (n != 13 || ti_rd32be(data) != ew || ti_rd32be(data + 4) != eh
                     || data[8] != 8 || data[9] != 6 || data[10] || data[11] || data[12]) {
                 printf("FAIL  %s: IHDR fields\n", what);
                 good = 0;
                 break;
             }
         } else if (!memcmp(type, "IDAT", 4)) {
-            tiu_buf_append(&idat, data, n);
+            ti_buf_append(&idat, data, n);
             idat_count++;
         } else if (!memcmp(type, "IEND", 4)) {
             if (n != 0 || pos + 12 != len) { printf("FAIL  %s: IEND placement\n", what); good = 0; }
@@ -610,8 +610,8 @@ static int png_expect(const char *what, const uint8_t *d, size_t len,
         printf("FAIL  %s: zlib wrapper\n", what);
         good = 0;
     }
-    tiu_buf_init(&rows);
-    if (good && tiu_inflate(idat.data + 2, idat.len - 6, 64u * 1024 * 1024, &rows) != TIU_OK) {
+    ti_buf_init(&rows);
+    if (good && ti_inflate(idat.data + 2, idat.len - 6, 64u * 1024 * 1024, &rows) != TI_OK) {
         printf("FAIL  %s: inflate\n", what);
         good = 0;
     }
@@ -623,7 +623,7 @@ static int png_expect(const char *what, const uint8_t *d, size_t len,
     if (good) {
         uint32_t adler = (uint32_t)adler32(0L, Z_NULL, 0);
         adler = (uint32_t)adler32(adler, rows.data, (uInt)rows.len);
-        if (adler != tiu_rd32be(idat.data + idat.len - 4)) {
+        if (adler != ti_rd32be(idat.data + idat.len - 4)) {
             printf("FAIL  %s: adler32\n", what);
             good = 0;
         }
@@ -645,31 +645,31 @@ static int png_expect(const char *what, const uint8_t *d, size_t len,
             }
         }
     }
-    tiu_buf_free(&idat);
-    tiu_buf_free(&rows);
+    ti_buf_free(&idat);
+    ti_buf_free(&rows);
     return good;
 }
 
 static void test_png_encode(void) {
-    tiu_img img;
-    tiu_buf png;
+    ti_img img;
+    ti_buf png;
 
     img_from_px(&img, 3, 2, PX6);
-    tiu_buf_init(&png);
-    ok(tiu_img_png_encode(&img, &png) == TIU_OK, "png encode succeeds");
+    ti_buf_init(&png);
+    ok(ti_img_png_encode(&img, &png) == TI_OK, "png encode succeeds");
     ok(png.len > 70, "png has plausible size");
     /* PNG carries the exact 8-bit values and alpha, not the quantized ones. */
     ok(png_expect("png encode", png.data, png.len, 3, 2, PX6),
        "png structure, pixels and alpha are exact");
-    tiu_buf_free(&png);
-    tiu_img_free(&img);
+    ti_buf_free(&png);
+    ti_img_free(&img);
 
     /* Refusals. */
-    ok(tiu_img_png_encode(NULL, &png) == TIU_E_USAGE, "png encode needs an image");
-    ok(tiu_img_png_encode(&img, NULL) == TIU_E_USAGE, "png encode needs a buffer");
+    ok(ti_img_png_encode(NULL, &png) == TI_E_USAGE, "png encode needs an image");
+    ok(ti_img_png_encode(&img, NULL) == TI_E_USAGE, "png encode needs a buffer");
     memset(&img, 0, sizeof img);
-    ok(tiu_img_png_encode(&img, &png) == TIU_E_FORMAT, "png encode refuses 0x0");
-    tiu_img_free(&img);
+    ok(ti_img_png_encode(&img, &png) == TI_E_FORMAT, "png encode refuses 0x0");
+    ti_img_free(&img);
 }
 
 /* ---- probes ---- */
@@ -678,21 +678,21 @@ static void test_probes(void) {
     make_bmp72();
     make_blob32();
 
-    ok(tiu_img_bmp_probe(bmp72, BMP72_LEN), "bmp probe on bmp");
-    ok(!tiu_img_bmp_probe(blob32, BLOB32_LEN), "bmp probe not fooled by the blob");
-    ok(!tiu_img_bmp_probe(bmp72, 20), "bmp probe needs 54 bytes");
-    ok(!tiu_img_bmp_probe(NULL, 100), "bmp probe needs bytes");
+    ok(ti_img_bmp_probe(bmp72, BMP72_LEN), "bmp probe on bmp");
+    ok(!ti_img_bmp_probe(blob32, BLOB32_LEN), "bmp probe not fooled by the blob");
+    ok(!ti_img_bmp_probe(bmp72, 20), "bmp probe needs 54 bytes");
+    ok(!ti_img_bmp_probe(NULL, 100), "bmp probe needs bytes");
 
-    ok(tiu_img_inline_probe(blob32, BLOB32_LEN), "inline probe on blob");
-    ok(!tiu_img_inline_probe(bmp72, BMP72_LEN), "inline probe not fooled by bmp");
+    ok(ti_img_inline_probe(blob32, BLOB32_LEN), "inline probe on blob");
+    ok(!ti_img_inline_probe(bmp72, BMP72_LEN), "inline probe not fooled by bmp");
     {
         uint8_t wrong[BLOB32_LEN];
         memcpy(wrong, blob32, BLOB32_LEN);
-        tiu_wr32le(wrong + 12, 8);   /* stride that does not match the width */
-        ok(!tiu_img_inline_probe(wrong, BLOB32_LEN), "inline probe checks the stride");
+        ti_wr32le(wrong + 12, 8);   /* stride that does not match the width */
+        ok(!ti_img_inline_probe(wrong, BLOB32_LEN), "inline probe checks the stride");
     }
-    ok(tiu_img_png_probe("\x89PNG\r\n\x1a\n", 8), "png probe on the signature");
-    ok(!tiu_img_png_probe("\x89PNG", 4), "png probe wants all 8 bytes");
+    ok(ti_img_png_probe("\x89PNG\r\n\x1a\n", 8), "png probe on the signature");
+    ok(!ti_img_png_probe("\x89PNG", 4), "png probe wants all 8 bytes");
 }
 
 /* ---- container: the shared inventory ---- */
@@ -709,16 +709,16 @@ static uint8_t splash_bmp[57];
 static const size_t splash_len = 57;
 
 static void make_splash(void) {
-    tiu_img img;
-    tiu_buf enc;
+    ti_img img;
+    ti_buf enc;
     static const uint32_t one[1] = { 0xFF0000FFu };
 
     img_from_px(&img, 1, 1, one);
-    tiu_buf_init(&enc);
-    if (tiu_img_bmp_encode(&img, &enc) != TIU_OK || enc.len != 57) exit(1);
+    ti_buf_init(&enc);
+    if (ti_img_bmp_encode(&img, &enc) != TI_OK || enc.len != 57) exit(1);
     memcpy(splash_bmp, enc.data, 57);
-    tiu_buf_free(&enc);
-    tiu_img_free(&img);
+    ti_buf_free(&enc);
+    ti_img_free(&img);
 }
 
 static void build_containers(void) {
@@ -761,20 +761,20 @@ static void build_containers(void) {
        payload. Metadata is written surgically, not through the convenience
        builder, because the whole point is that it lies. */
     {
-        tiu_zip_item it[7];
-        tiu_buf out;
+        ti_zip_item it[7];
+        ti_buf out;
         memset(it, 0, sizeof it);
         snprintf(it[0].name, sizeof it[0].name, "Document.xml");
         it[0].data = (const uint8_t *)DOC_XML;
         it[0].size = strlen(DOC_XML);
         it[0].method = 0;
-        it[0].crc32 = tiu_crc32((const uint8_t *)DOC_XML, strlen(DOC_XML));
+        it[0].crc32 = ti_crc32((const uint8_t *)DOC_XML, strlen(DOC_XML));
         it[0].usize = (uint32_t)strlen(DOC_XML);
         snprintf(it[1].name, sizeof it[1].name, "broken.bmp");
         it[1].data = garbage;
         it[1].size = sizeof garbage;
         it[1].method = 0;
-        it[1].crc32 = tiu_crc32(garbage, sizeof garbage);
+        it[1].crc32 = ti_crc32(garbage, sizeof garbage);
         it[1].usize = (uint32_t)sizeof garbage;
         snprintf(it[2].name, sizeof it[2].name, "badcrc.bmp");
         it[2].data = bmp72;
@@ -786,38 +786,38 @@ static void build_containers(void) {
         it[3].data = bmp72;
         it[3].size = BMP72_LEN;
         it[3].method = 0;
-        it[3].crc32 = tiu_crc32(bmp72, BMP72_LEN);
+        it[3].crc32 = ti_crc32(bmp72, BMP72_LEN);
         it[3].usize = BMP72_LEN + 1;           /* wrong on purpose */
         snprintf(it[4].name, sizeof it[4].name, "m13.bmp");
         it[4].data = bmp72;
         it[4].size = BMP72_LEN;
         it[4].method = 13;                     /* right CRC, wrong method */
-        it[4].crc32 = tiu_crc32(bmp72, BMP72_LEN);
+        it[4].crc32 = ti_crc32(bmp72, BMP72_LEN);
         it[4].usize = BMP72_LEN;
         snprintf(it[5].name, sizeof it[5].name, "trunc.bmp");
         it[5].data = bmp72;
         it[5].size = BMP72_LEN - 5;            /* short payload, honest crc */
         it[5].method = 0;
-        it[5].crc32 = tiu_crc32(bmp72, BMP72_LEN - 5);
+        it[5].crc32 = ti_crc32(bmp72, BMP72_LEN - 5);
         it[5].usize = BMP72_LEN - 5;
         snprintf(it[6].name, sizeof it[6].name, "good.bmp");
         /* The writer stores payloads untouched, so a deflate member must be
            deflated here; CRC and usize stay over the plain bytes. */
         {
-            tiu_buf gz;
-            tiu_buf_init(&gz);
-            if (tiu_deflate(bmp72, BMP72_LEN, 9, &gz) != TIU_OK) exit(1);
+            ti_buf gz;
+            ti_buf_init(&gz);
+            if (ti_deflate(bmp72, BMP72_LEN, 9, &gz) != TI_OK) exit(1);
             it[6].data = gz.data;
             it[6].size = gz.len;
             it[6].method = 8;
-            it[6].crc32 = tiu_crc32(bmp72, BMP72_LEN);
+            it[6].crc32 = ti_crc32(bmp72, BMP72_LEN);
             it[6].usize = BMP72_LEN;
-            tiu_buf_init(&out);
-            if (tiu_zip_write(it, 7, 0x0900, &out) != TIU_OK) exit(1);
+            ti_buf_init(&out);
+            if (ti_zip_write(it, 7, 0x0900, &out) != TI_OK) exit(1);
             write_file(CONTAINER_BROKEN, out.data, out.len);
-            tiu_buf_free(&gz);
+            ti_buf_free(&gz);
         }
-        tiu_buf_free(&out);
+        ti_buf_free(&out);
     }
 
     /* Only broken members: nothing extractable at all. */
@@ -849,16 +849,16 @@ static void build_containers(void) {
 }
 
 static void test_container_scan(void) {
-    tiu_buf raw;
-    tiu_zip z;
-    tiu_img_inventory inv;
+    ti_buf raw;
+    ti_zip z;
+    ti_img_inventory inv;
     int rc;
 
-    rc = tiu_img_open_document(CONTAINER_FULL, &raw, &z);
-    ok_rc(rc == TIU_OK, "full container opens", rc, TIU_OK);
-    if (rc != TIU_OK) return;
+    rc = ti_img_open_document(CONTAINER_FULL, &raw, &z);
+    ok_rc(rc == TI_OK, "full container opens", rc, TI_OK);
+    if (rc != TI_OK) return;
     ok(z.version == 0x0900, "container version read as 0x0900");
-    ok(tiu_img_scan_container(&z, &inv) == TIU_OK, "inventory scan succeeds");
+    ok(ti_img_scan_container(&z, &inv) == TI_OK, "inventory scan succeeds");
     ok(inv.count == 2, "two image candidates");
     ok(inv.ok == 2, "both candidates decode");
     if (inv.count == 2 && inv.ok == 2) {
@@ -872,51 +872,51 @@ static void test_container_scan(void) {
         ok(inv.members[1].width == 1 && inv.members[1].height == 1, "splash is 1x1");
         ok(inv.members[1].opaque, "splash is opaque");
     }
-    tiu_img_inventory_free(&inv);
-    tiu_zip_close(&z);
-    tiu_buf_free(&raw);
+    ti_img_inventory_free(&inv);
+    ti_zip_close(&z);
+    ti_buf_free(&raw);
 
-    rc = tiu_img_open_document(CONTAINER_EMPTY, &raw, &z);
-    ok_rc(rc == TIU_OK, "image-free container opens", rc, TIU_OK);
-    if (rc == TIU_OK) {
-        ok(tiu_img_scan_container(&z, &inv) == TIU_OK, "empty scan succeeds");
+    rc = ti_img_open_document(CONTAINER_EMPTY, &raw, &z);
+    ok_rc(rc == TI_OK, "image-free container opens", rc, TI_OK);
+    if (rc == TI_OK) {
+        ok(ti_img_scan_container(&z, &inv) == TI_OK, "empty scan succeeds");
         ok(inv.count == 0, "no candidates in an image-free document");
-        tiu_img_inventory_free(&inv);
-        tiu_zip_close(&z);
-        tiu_buf_free(&raw);
+        ti_img_inventory_free(&inv);
+        ti_zip_close(&z);
+        ti_buf_free(&raw);
     }
 
-    rc = tiu_img_open_document(CONTAINER_BROKEN, &raw, &z);
-    ok_rc(rc == TIU_OK, "broken container opens", rc, TIU_OK);
-    if (rc != TIU_OK) return;
-    ok(tiu_img_scan_container(&z, &inv) == TIU_OK, "broken scan records, never aborts");
+    rc = ti_img_open_document(CONTAINER_BROKEN, &raw, &z);
+    ok_rc(rc == TI_OK, "broken container opens", rc, TI_OK);
+    if (rc != TI_OK) return;
+    ok(ti_img_scan_container(&z, &inv) == TI_OK, "broken scan records, never aborts");
     ok(inv.count == 6, "all six candidates recorded");
     ok(inv.ok == 1, "only good.bmp decodes");
     if (inv.count == 6) {
-        ok(inv.members[0].status != TIU_OK && inv.members[0].problem[0] != '\0',
+        ok(inv.members[0].status != TI_OK && inv.members[0].problem[0] != '\0',
            "broken.bmp carries a diagnosis");
-        ok(inv.members[1].status != TIU_OK && strstr(inv.members[1].problem, "crc32"),
+        ok(inv.members[1].status != TI_OK && strstr(inv.members[1].problem, "crc32"),
            "badcrc.bmp blamed on the CRC");
-        ok(inv.members[2].status != TIU_OK && strstr(inv.members[2].problem, "uncompressed"),
+        ok(inv.members[2].status != TI_OK && strstr(inv.members[2].problem, "uncompressed"),
            "badsize.bmp blamed on the size");
-        ok(inv.members[3].status != TIU_OK && strstr(inv.members[3].problem, "method 13"),
+        ok(inv.members[3].status != TI_OK && strstr(inv.members[3].problem, "method 13"),
            "m13.bmp blamed on the method");
-        ok(inv.members[4].status != TIU_OK, "trunc.bmp rejected");
-        ok(inv.members[5].status == TIU_OK
+        ok(inv.members[4].status != TI_OK, "trunc.bmp rejected");
+        ok(inv.members[5].status == TI_OK
                && strcmp(inv.members[5].name, "good.bmp") == 0, "good.bmp decodes");
     }
-    tiu_img_inventory_free(&inv);
-    tiu_zip_close(&z);
-    tiu_buf_free(&raw);
+    ti_img_inventory_free(&inv);
+    ti_zip_close(&z);
+    ti_buf_free(&raw);
 }
 
 /* ---- command level ---- */
 
 static void reset_globals(void) {
-    tiu_g.json = false;
-    tiu_g.color = true;
-    tiu_g.dry_run = false;
-    tiu_g.verbose = -1;   /* keep progress off the test transcript */
+    ti_g.json = false;
+    ti_g.color = true;
+    ti_g.dry_run = false;
+    ti_g.verbose = -1;   /* keep progress off the test transcript */
 }
 
 /* One-shot dry-run switch consumed by the next run(); main.c sets this
@@ -935,7 +935,7 @@ static int run(char **out, int (*fn)(int, char **), int argc, ...) {
     for (i = 0; i < argc; i++) argv[i] = (char *)va_arg(ap, const char *);
     va_end(ap);
     reset_globals();
-    tiu_g.dry_run = run_dry_next != 0;
+    ti_g.dry_run = run_dry_next != 0;
     run_dry_next = 0;
     if (out) capture_start();
     rc = fn(argc, argv);
@@ -943,14 +943,14 @@ static int run(char **out, int (*fn)(int, char **), int argc, ...) {
     return rc;
 }
 
-static int read_file_buf(const char *path, tiu_buf *b) {
+static int read_file_buf(const char *path, ti_buf *b) {
     FILE *f = fopen(path, "rb");
     char chunk[4096];
     size_t got;
 
-    tiu_buf_init(b);
+    ti_buf_init(b);
     if (!f) return -1;
-    while ((got = fread(chunk, 1, sizeof chunk, f)) > 0) tiu_buf_append(b, chunk, got);
+    while ((got = fread(chunk, 1, sizeof chunk, f)) > 0) ti_buf_append(b, chunk, got);
     fclose(f);
     return 0;
 }
@@ -961,7 +961,7 @@ static const char *join_fix(const char *a, const char *b) {
     static int slot;
 
     slot = (slot + 1) % 2;
-    if (tiu_path_join(buf[slot], sizeof buf[slot], a, b) != TIU_OK
+    if (ti_path_join(buf[slot], sizeof buf[slot], a, b) != TI_OK
             || strlen(buf[slot]) >= sizeof buf[slot] - 1) {
         printf("FAIL  join too long: %s/%s\n", a, b);
         exit(1);
@@ -990,8 +990,8 @@ static void test_list_cmd(void) {
     char *text;
     int rc;
 
-    rc = run(&text, tiu_cmd_img_list, 1, CONTAINER_FULL);
-    ok_rc(rc == TIU_OK, "list succeeds", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_list, 1, CONTAINER_FULL);
+    ok_rc(rc == TI_OK, "list succeeds", rc, TI_OK);
     ok(text && strstr(text, "res/pic.bmp"), "list names res/pic.bmp");
     ok(text && strstr(text, "splash.BMP"), "list names splash.BMP");
     ok(text && strstr(text, "3x2") && strstr(text, "1x1"), "list shows dimensions");
@@ -999,8 +999,8 @@ static void test_list_cmd(void) {
     ok(text && strstr(text, "format"), "list has a header row");
     free(text);
 
-    rc = run(&text, tiu_cmd_img_list, 2, CONTAINER_FULL, "--json");
-    ok_rc(rc == TIU_OK, "list --json succeeds", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_list, 2, CONTAINER_FULL, "--json");
+    ok_rc(rc == TI_OK, "list --json succeeds", rc, TI_OK);
     ok(text && strstr(text, "\"name\": \"res/pic.bmp\""), "json carries the member name");
     ok(text && strstr(text, "\"format\": \"ti-bmp\""), "json names the format");
     ok(text && strstr(text, "\"width\": 3") && strstr(text, "\"height\": 2"),
@@ -1008,14 +1008,14 @@ static void test_list_cmd(void) {
     ok(text && strstr(text, "\"opaque\": false"), "json carries alpha");
     free(text);
 
-    rc = run(&text, tiu_cmd_img_list, 2, CONTAINER_EMPTY, "--json");
-    ok_rc(rc == TIU_OK, "image-free document lists empty and succeeds", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_list, 2, CONTAINER_EMPTY, "--json");
+    ok_rc(rc == TI_OK, "image-free document lists empty and succeeds", rc, TI_OK);
     ok(text && strstr(text, "[]"), "empty json array");
     free(text);
 
     /* A container with broken members still lists everything, then exits 3. */
-    rc = run(&text, tiu_cmd_img_list, 2, CONTAINER_BROKEN, "--json");
-    ok_rc(rc == TIU_E_FORMAT, "broken member makes list exit 3", rc, TIU_E_FORMAT);
+    rc = run(&text, ti_cmd_img_list, 2, CONTAINER_BROKEN, "--json");
+    ok_rc(rc == TI_E_FORMAT, "broken member makes list exit 3", rc, TI_E_FORMAT);
     ok(text && strstr(text, "\"good.bmp\""), "the good member is listed");
     ok(text && strstr(text, "\"badcrc.bmp\"") && strstr(text, "\"error\""),
        "broken members are listed with a diagnosis");
@@ -1024,24 +1024,24 @@ static void test_list_cmd(void) {
     write_file(prgpath, prg, sizeof prg);
     write_file(txtpath, "hello world\n", 12);
     write_file(emptypath, "", 0);
-    rc = run(NULL, tiu_cmd_img_list, 1, prgpath);
-    ok_rc(rc == TIU_E_FORMAT, "an ndless program is refused", rc, TIU_E_FORMAT);
-    rc = run(NULL, tiu_cmd_img_list, 1, txtpath);
-    ok_rc(rc == TIU_E_FORMAT, "plain text is refused", rc, TIU_E_FORMAT);
-    rc = run(NULL, tiu_cmd_img_list, 1, emptypath);
-    ok_rc(rc == TIU_E_FORMAT, "an empty file is refused", rc, TIU_E_FORMAT);
-    rc = run(NULL, tiu_cmd_img_list, 1, "/tmp/ti-img-missing.tns");
-    ok_rc(rc == TIU_E_IO, "a missing file is an I/O error", rc, TIU_E_IO);
+    rc = run(NULL, ti_cmd_img_list, 1, prgpath);
+    ok_rc(rc == TI_E_FORMAT, "an ndless program is refused", rc, TI_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_list, 1, txtpath);
+    ok_rc(rc == TI_E_FORMAT, "plain text is refused", rc, TI_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_list, 1, emptypath);
+    ok_rc(rc == TI_E_FORMAT, "an empty file is refused", rc, TI_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_list, 1, "/tmp/ti-img-missing.tns");
+    ok_rc(rc == TI_E_IO, "a missing file is an I/O error", rc, TI_E_IO);
     unlink(prgpath);
     unlink(txtpath);
     unlink(emptypath);
 
-    rc = run(NULL, tiu_cmd_img_list, 0);
-    ok_rc(rc == TIU_E_USAGE, "list without a file is usage", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_list, 2, CONTAINER_FULL, "--wat");
-    ok_rc(rc == TIU_E_USAGE, "list rejects unknown flags", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_list, 2, CONTAINER_FULL, CONTAINER_FULL);
-    ok_rc(rc == TIU_E_USAGE, "list rejects a second file", rc, TIU_E_USAGE);
+    rc = run(NULL, ti_cmd_img_list, 0);
+    ok_rc(rc == TI_E_USAGE, "list without a file is usage", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_list, 2, CONTAINER_FULL, "--wat");
+    ok_rc(rc == TI_E_USAGE, "list rejects unknown flags", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_list, 2, CONTAINER_FULL, CONTAINER_FULL);
+    ok_rc(rc == TI_E_USAGE, "list rejects a second file", rc, TI_E_USAGE);
 }
 
 static void test_info_cmd(void) {
@@ -1050,8 +1050,8 @@ static void test_info_cmd(void) {
     const char *pngpath = "/tmp/ti-img-info.png";
     const char *junkpath = "/tmp/ti-img-junk.bin";
     char *text;
-    tiu_buf png;
-    tiu_img img;
+    ti_buf png;
+    ti_img img;
     int rc;
 
     make_bmp72();
@@ -1059,51 +1059,51 @@ static void test_info_cmd(void) {
     write_file(bmppath, bmp72, BMP72_LEN);
     write_file(blobpath, blob32, BLOB32_LEN);
 
-    rc = run(&text, tiu_cmd_img_info, 1, bmppath);
-    ok_rc(rc == TIU_OK, "info on a standalone bmp", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_info, 1, bmppath);
+    ok_rc(rc == TI_OK, "info on a standalone bmp", rc, TI_OK);
     ok(text && strstr(text, "ti-bmp"), "info names the format");
     ok(text && strstr(text, "width") && strstr(text, "height"), "info shows dimensions");
     ok(text && strstr(text, "partial (min 0)"), "info shows the alpha range");
     free(text);
 
-    rc = run(&text, tiu_cmd_img_info, 2, bmppath, "--json");
-    ok_rc(rc == TIU_OK, "info --json", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_info, 2, bmppath, "--json");
+    ok_rc(rc == TI_OK, "info --json", rc, TI_OK);
     ok(text && strstr(text, "\"format\": \"ti-bmp\""), "json names ti-bmp");
     ok(text && strstr(text, "\"bytes_per_pixel\": 3"), "json shows 3 bytes/px");
     ok(text && strstr(text, "\"width\": 3"), "json shows width");
     free(text);
 
-    rc = run(&text, tiu_cmd_img_info, 1, blobpath);
-    ok_rc(rc == TIU_OK, "info auto-detects an inline blob", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_info, 1, blobpath);
+    ok_rc(rc == TI_OK, "info auto-detects an inline blob", rc, TI_OK);
     ok(text && strstr(text, "ti-inline"), "info names ti-inline");
     free(text);
 
-    rc = run(NULL, tiu_cmd_img_info, 3, bmppath, "--from", "inline");
-    ok_rc(rc == TIU_E_FORMAT, "--from inline on a bmp refuses", rc, TIU_E_FORMAT);
-    rc = run(NULL, tiu_cmd_img_info, 3, blobpath, "--from", "bmp");
-    ok_rc(rc == TIU_E_FORMAT, "--from bmp on a blob refuses", rc, TIU_E_FORMAT);
-    rc = run(NULL, tiu_cmd_img_info, 3, bmppath, "--from", "jpg");
-    ok_rc(rc == TIU_E_USAGE, "an unknown --from value is usage", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_info, 2, bmppath, "--from");
-    ok_rc(rc == TIU_E_USAGE, "--from without a value is usage", rc, TIU_E_USAGE);
+    rc = run(NULL, ti_cmd_img_info, 3, bmppath, "--from", "inline");
+    ok_rc(rc == TI_E_FORMAT, "--from inline on a bmp refuses", rc, TI_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_info, 3, blobpath, "--from", "bmp");
+    ok_rc(rc == TI_E_FORMAT, "--from bmp on a blob refuses", rc, TI_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_info, 3, bmppath, "--from", "jpg");
+    ok_rc(rc == TI_E_USAGE, "an unknown --from value is usage", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_info, 2, bmppath, "--from");
+    ok_rc(rc == TI_E_USAGE, "--from without a value is usage", rc, TI_E_USAGE);
 
     /* A PNG is recognized and refused with a diagnosis. */
     img_from_px(&img, 2, 1, PX6);
-    tiu_buf_init(&png);
-    ok(tiu_img_png_encode(&img, &png) == TIU_OK, "png fixture encodes");
+    ti_buf_init(&png);
+    ok(ti_img_png_encode(&img, &png) == TI_OK, "png fixture encodes");
     write_file(pngpath, png.data, png.len);
-    tiu_buf_free(&png);
-    tiu_img_free(&img);
-    rc = run(NULL, tiu_cmd_img_info, 1, pngpath);
-    ok_rc(rc == TIU_E_FORMAT, "a png input is refused with a diagnosis", rc, TIU_E_FORMAT);
+    ti_buf_free(&png);
+    ti_img_free(&img);
+    rc = run(NULL, ti_cmd_img_info, 1, pngpath);
+    ok_rc(rc == TI_E_FORMAT, "a png input is refused with a diagnosis", rc, TI_E_FORMAT);
 
     write_file(junkpath, "0123456789", 10);
-    rc = run(NULL, tiu_cmd_img_info, 1, junkpath);
-    ok_rc(rc == TIU_E_FORMAT, "garbage is refused", rc, TIU_E_FORMAT);
-    rc = run(NULL, tiu_cmd_img_info, 1, "/tmp/ti-img-missing.bin");
-    ok_rc(rc == TIU_E_IO, "a missing image is an I/O error", rc, TIU_E_IO);
-    rc = run(NULL, tiu_cmd_img_info, 0);
-    ok_rc(rc == TIU_E_USAGE, "info without input is usage", rc, TIU_E_USAGE);
+    rc = run(NULL, ti_cmd_img_info, 1, junkpath);
+    ok_rc(rc == TI_E_FORMAT, "garbage is refused", rc, TI_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_info, 1, "/tmp/ti-img-missing.bin");
+    ok_rc(rc == TI_E_IO, "a missing image is an I/O error", rc, TI_E_IO);
+    rc = run(NULL, ti_cmd_img_info, 0);
+    ok_rc(rc == TI_E_USAGE, "info without input is usage", rc, TI_E_USAGE);
 
     /* "-" reads stdin. */
     {
@@ -1114,8 +1114,8 @@ static void test_info_cmd(void) {
         if (fd >= 0) {
             dup2(fd, 0);
             close(fd);
-            rc = run(&text, tiu_cmd_img_info, 2, "-", "--json");
-            ok_rc(rc == TIU_OK, "info reads stdin", rc, TIU_OK);
+            rc = run(&text, ti_cmd_img_info, 2, "-", "--json");
+            ok_rc(rc == TI_OK, "info reads stdin", rc, TI_OK);
             ok(text && strstr(text, "\"format\": \"ti-bmp\""), "stdin info names the format");
             free(text);
         }
@@ -1141,7 +1141,7 @@ static void test_extract_cmd(void) {
     char dir_none[] = "/tmp/ti-img-extract7-XXXXXX";
     char dir_broken[] = "/tmp/ti-img-extract8-XXXXXX";
     uint32_t expect[6];
-    tiu_buf got;
+    ti_buf got;
     char *text;
     struct stat st;
     size_t i;
@@ -1152,40 +1152,40 @@ static void test_extract_cmd(void) {
     ok(mkdtemp(dir_bmp) != NULL, "bmp output dir");
 
     /* Default: RGBA PNG, flat names, subdirectory components dropped. */
-    rc = run(&text, tiu_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_png);
-    ok_rc(rc == TIU_OK, "extract to png succeeds", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_png);
+    ok_rc(rc == TI_OK, "extract to png succeeds", rc, TI_OK);
     free(text);
     ok(stat(dir_png, &st) == 0 && S_ISDIR(st.st_mode), "output dir exists");
     ok(read_file_buf(join_fix(dir_png, "pic.png"), &got) == 0, "pic.png written");
     ok(png_expect("extracted pic.png", got.data, got.len, 3, 2, expect),
        "extracted pic.png has the quantized pixels");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     ok(read_file_buf(join_fix(dir_png, "splash.png"), &got) == 0, "splash.png written");
     ok(png_expect("extracted splash.png", got.data, got.len, 1, 1,
                   (const uint32_t[]){ 0xFF0000FFu }),
        "extracted splash.png is the 1x1 red");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     ok(stat(join_fix(dir_png, "res"), &st) != 0, "no res/ directory was created");
     cleanup_dir(dir_png);
 
     /* --format bmp is byte-exact: the file equals the decoded member. */
-    rc = run(NULL, tiu_cmd_img_extract, 5, CONTAINER_FULL, "-o", dir_bmp,
+    rc = run(NULL, ti_cmd_img_extract, 5, CONTAINER_FULL, "-o", dir_bmp,
              "--format", "bmp");
-    ok_rc(rc == TIU_OK, "extract to bmp succeeds", rc, TIU_OK);
+    ok_rc(rc == TI_OK, "extract to bmp succeeds", rc, TI_OK);
     ok(read_file_buf(join_fix(dir_bmp, "pic.bmp"), &got) == 0, "pic.bmp written");
     ok(got.len == BMP72_LEN && memcmp(got.data, bmp72, BMP72_LEN) == 0,
        "pic.bmp is byte-exact TI BMP");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     ok(read_file_buf(join_fix(dir_bmp, "splash.bmp"), &got) == 0, "splash.bmp written");
     ok(got.len == splash_len && memcmp(got.data, splash_bmp, splash_len) == 0,
        "splash.bmp is byte-exact TI BMP");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     cleanup_dir(dir_bmp);
 
     /* --json reports what was written. */
     ok(mkdtemp(dir_json) != NULL, "json output dir");
-    rc = run(&text, tiu_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_json, "--json");
-    ok_rc(rc == TIU_OK, "extract --json succeeds", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_json, "--json");
+    ok_rc(rc == TI_OK, "extract --json succeeds", rc, TI_OK);
     ok(text && strstr(text, "\"written\": 2"), "json counts two writes");
     ok(text && strstr(text, "\"format\": \"png\""), "json names the format");
     free(text);
@@ -1194,96 +1194,96 @@ static void test_extract_cmd(void) {
     /* No clobber without -f; with -f the destination is replaced. */
     ok(mkdtemp(dir_keep) != NULL, "clobber-test dir");
     write_file(join_fix(dir_keep, "pic.png"), "OLD", 3);
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_keep);
-    ok_rc(rc == TIU_E_IO, "extract refuses an existing destination", rc, TIU_E_IO);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_keep);
+    ok_rc(rc == TI_E_IO, "extract refuses an existing destination", rc, TI_E_IO);
     ok(read_file_buf(join_fix(dir_keep, "pic.png"), &got) == 0
            && got.len == 3 && memcmp(got.data, "OLD", 3) == 0,
        "existing destination untouched without -f");
-    tiu_buf_free(&got);
-    rc = run(NULL, tiu_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_keep, "-f");
-    ok_rc(rc == TIU_OK, "extract overwrites with -f", rc, TIU_OK);
+    ti_buf_free(&got);
+    rc = run(NULL, ti_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_keep, "-f");
+    ok_rc(rc == TI_OK, "extract overwrites with -f", rc, TI_OK);
     ok(read_file_buf(join_fix(dir_keep, "pic.png"), &got) == 0
            && got.len > 3 && got.data[0] == 0x89,
        "destination replaced under -f");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     cleanup_dir(dir_keep);
 
     /* Dry run: report, create nothing, on stdout as JSON or on stderr. */
     run_dry_next = 1;
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_dry);
-    ok_rc(rc == TIU_OK, "dry run reports and stops", rc, TIU_OK);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_FULL, "-o", dir_dry);
+    ok_rc(rc == TI_OK, "dry run reports and stops", rc, TI_OK);
     ok(stat(dir_dry, &st) != 0, "dry run creates no directory");
     run_dry_next = 1;
-    rc = run(&text, tiu_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_dry, "--json");
-    ok_rc(rc == TIU_OK, "dry run with --json still reports", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_extract, 4, CONTAINER_FULL, "-o", dir_dry, "--json");
+    ok_rc(rc == TI_OK, "dry run with --json still reports", rc, TI_OK);
     ok(text && strstr(text, "\"dry_run\": true") && strstr(text, "pic.png"),
        "dry-run json lists the planned outputs");
     free(text);
     ok(stat(dir_dry, &st) != 0, "json dry run still creates nothing");
 
     /* Case-insensitive output collision: refuse before creating anything. */
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_DUP, "-o", dir_dup);
-    ok_rc(rc == TIU_E_FORMAT, "case-colliding outputs are refused", rc, TIU_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_DUP, "-o", dir_dup);
+    ok_rc(rc == TI_E_FORMAT, "case-colliding outputs are refused", rc, TI_E_FORMAT);
     ok(stat(dir_dup, &st) != 0, "refused extraction creates no directory");
 
     /* A control character in a member name: that member is skipped, the
        healthy one is still written. */
     ok(mkdtemp(dir_ctrl) != NULL, "ctrl-test dir");
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_CTRL, "-o", dir_ctrl);
-    ok_rc(rc == TIU_E_FORMAT, "control-character member is refused", rc, TIU_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_CTRL, "-o", dir_ctrl);
+    ok_rc(rc == TI_E_FORMAT, "control-character member is refused", rc, TI_E_FORMAT);
     ok(read_file_buf(join_fix(dir_ctrl, "good.png"), &got) == 0, "good member written");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     cleanup_dir(dir_ctrl);
 
     /* Only broken members: nothing is written, exit 3, no directory. */
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_DEAD, "-o", dir_broken);
-    ok_rc(rc == TIU_E_FORMAT, "a container with only broken members exits 3",
-          rc, TIU_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_DEAD, "-o", dir_broken);
+    ok_rc(rc == TI_E_FORMAT, "a container with only broken members exits 3",
+          rc, TI_E_FORMAT);
     ok(stat(dir_broken, &st) != 0, "no writes, no directory");
 
     /* Broken and healthy together: the healthy ones are extracted. */
     ok(mkdtemp(dir_broken) != NULL, "mixed dir");
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_BROKEN, "-o", dir_broken);
-    ok_rc(rc == TIU_E_FORMAT, "mixed container still extracts the good member",
-          rc, TIU_E_FORMAT);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_BROKEN, "-o", dir_broken);
+    ok_rc(rc == TI_E_FORMAT, "mixed container still extracts the good member",
+          rc, TI_E_FORMAT);
     ok(read_file_buf(join_fix(dir_broken, "good.png"), &got) == 0,
        "good member extracted from the mixed container");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     cleanup_dir(dir_broken);
 
     /* An image-free document extracts nothing and succeeds. */
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_EMPTY, "-o", dir_none);
-    ok_rc(rc == TIU_OK, "image-free extract succeeds", rc, TIU_OK);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_EMPTY, "-o", dir_none);
+    ok_rc(rc == TI_OK, "image-free extract succeeds", rc, TI_OK);
     ok(stat(dir_none, &st) != 0, "nothing to write, no directory made");
 
     /* Usage. */
-    rc = run(NULL, tiu_cmd_img_extract, 1, CONTAINER_FULL);
-    ok_rc(rc == TIU_E_USAGE, "extract without -o is usage", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_extract, 3, CONTAINER_FULL, "-o", "-");
-    ok_rc(rc == TIU_E_USAGE, "extract refuses stdout as directory", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_extract, 5, CONTAINER_FULL, "-o", dir_dry,
+    rc = run(NULL, ti_cmd_img_extract, 1, CONTAINER_FULL);
+    ok_rc(rc == TI_E_USAGE, "extract without -o is usage", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_extract, 3, CONTAINER_FULL, "-o", "-");
+    ok_rc(rc == TI_E_USAGE, "extract refuses stdout as directory", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_extract, 5, CONTAINER_FULL, "-o", dir_dry,
              "--format", "jpg");
-    ok_rc(rc == TIU_E_USAGE, "unknown format is usage", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_extract, 2, CONTAINER_FULL, "-o");
-    ok_rc(rc == TIU_E_USAGE, "-o without a value is usage", rc, TIU_E_USAGE);
-    rc = run(NULL, tiu_cmd_img_extract, 3, "/tmp/ti-img-missing.tns", "-o", dir_dry);
-    ok_rc(rc == TIU_E_IO, "extract of a missing file is I/O", rc, TIU_E_IO);
+    ok_rc(rc == TI_E_USAGE, "unknown format is usage", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_extract, 2, CONTAINER_FULL, "-o");
+    ok_rc(rc == TI_E_USAGE, "-o without a value is usage", rc, TI_E_USAGE);
+    rc = run(NULL, ti_cmd_img_extract, 3, "/tmp/ti-img-missing.tns", "-o", dir_dry);
+    ok_rc(rc == TI_E_IO, "extract of a missing file is I/O", rc, TI_E_IO);
 }
 
 static void deep_order(void) {
     /* A member in a nested directory is extracted flat. */
     char dir[] = "/tmp/ti-img-order-XXXXXX";
-    tiu_buf got;
+    ti_buf got;
     char *text;
     struct stat st;
     int rc;
 
     ok(mkdtemp(dir) != NULL, "deep-order dir");
-    rc = run(&text, tiu_cmd_img_extract, 4, CONTAINER_ORDER, "-o", dir, "--json");
-    ok_rc(rc == TIU_OK, "deep member extracts", rc, TIU_OK);
+    rc = run(&text, ti_cmd_img_extract, 4, CONTAINER_ORDER, "-o", dir, "--json");
+    ok_rc(rc == TI_OK, "deep member extracts", rc, TI_OK);
     free(text);
     ok(read_file_buf(join_fix(dir, "only.png"), &got) == 0, "deep/only.bmp became only.png");
-    tiu_buf_free(&got);
+    ti_buf_free(&got);
     ok(stat(join_fix(dir, "deep"), &st) != 0, "no deep/ path was created");
     cleanup_dir(dir);
 }

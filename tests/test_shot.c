@@ -1,8 +1,8 @@
 /* The screen header parser, the run-length decoder and the PNG writer: the part
  * of "ti dev shot" that needs no calculator.  The file that implements them is
- * compiled into this translation unit with TIU_TESTING, which exports them and
+ * compiled into this translation unit with TI_TESTING, which exports them and
  * leaves the command itself out, so the copy the library build provides is the
- * only tiu_cmd_dev_shot.
+ * only ti_cmd_dev_shot.
  *
  * make test builds and runs this.  Nothing here touches a device.
  */
@@ -11,7 +11,7 @@
 #include <string.h>
 #include <zlib.h>
 
-#define TIU_TESTING
+#define TI_TESTING
 #include "dev/cmd_shot.c"
 
 static int g_checks;
@@ -67,7 +67,7 @@ static void test_literal_run(void) {
 
     memset(frame, 0, sizeof frame);
     rc = shot_rle_decode(stream, sizeof stream, frame, sizeof frame, &written);
-    CHECK(rc == TIU_OK, "a literal run decodes");
+    CHECK(rc == TI_OK, "a literal run decodes");
     CHECK(written == sizeof frame, "a literal run fills the frame");
     CHECK_BYTES(frame, stream + 1, sizeof frame, "a literal run is copied as it came");
 }
@@ -88,7 +88,7 @@ static void test_repeat_run(void) {
 
     memset(frame, 0, sizeof frame);
     rc = shot_rle_decode(stream, sizeof stream, frame, sizeof frame, &written);
-    CHECK(rc == TIU_OK, "a repeat run decodes");
+    CHECK(rc == TI_OK, "a repeat run decodes");
     CHECK_BYTES(frame, want, sizeof want, "a repeat run is repeated as it came");
     CHECK(written == sizeof frame, "a repeat run fills the frame");
 }
@@ -110,7 +110,7 @@ static void test_overflow(void) {
 
     memset(frame, 0xA5, sizeof frame);
     rc = shot_rle_decode(repeat, sizeof repeat, frame, 16, &written);
-    CHECK(rc == TIU_E_FORMAT, "a repeat run that would overflow is rejected");
+    CHECK(rc == TI_E_FORMAT, "a repeat run that would overflow is rejected");
     CHECK(written == 0, "an overlong repeat run reports nothing written");
     for (i = 0; i < sizeof frame; i++) {
         if (frame[i] != 0xA5) break;
@@ -119,7 +119,7 @@ static void test_overflow(void) {
 
     memset(frame, 0xA5, sizeof frame);
     rc = shot_rle_decode(repeat_long, sizeof repeat_long, frame, 8, &written);
-    CHECK(rc == TIU_E_FORMAT, "a repeat run one byte too long is rejected");
+    CHECK(rc == TI_E_FORMAT, "a repeat run one byte too long is rejected");
     for (i = 0; i < sizeof frame; i++) {
         if (frame[i] != 0xA5) break;
     }
@@ -127,14 +127,14 @@ static void test_overflow(void) {
 
     memset(frame, 0xA5, sizeof frame);
     rc = shot_rle_decode(literal, sizeof literal, frame, 4, &written);
-    CHECK(rc == TIU_E_FORMAT, "a literal run that would overflow is rejected");
+    CHECK(rc == TI_E_FORMAT, "a literal run that would overflow is rejected");
     for (i = 0; i < sizeof frame; i++) {
         if (frame[i] != 0xA5) break;
     }
     CHECK(i == sizeof frame, "an overlong literal run writes nothing");
 
     rc = shot_rle_decode(mixed, sizeof mixed, frame, 8, &written);
-    CHECK(rc == TIU_E_FORMAT, "a run that overruns a partly filled frame is rejected");
+    CHECK(rc == TI_E_FORMAT, "a run that overruns a partly filled frame is rejected");
     CHECK(frame[0] == 0x01 && frame[3] == 0x04, "the runs before the bad one stay decoded");
 }
 
@@ -150,24 +150,24 @@ static void test_truncated(void) {
     int rc;
 
     rc = shot_rle_decode(short_literal, sizeof short_literal, frame, 12, &written);
-    CHECK(rc == TIU_E_FORMAT, "a literal run cut short is refused");
-    CHECK(strstr(tiu_err.msg, "literal") != NULL, "the error names the run that is short");
+    CHECK(rc == TI_E_FORMAT, "a literal run cut short is refused");
+    CHECK(strstr(ti_err.msg, "literal") != NULL, "the error names the run that is short");
 
     rc = shot_rle_decode(short_repeat, sizeof short_repeat, frame, 8, &written);
-    CHECK(rc == TIU_E_FORMAT, "a repeat run with no unit is refused");
-    CHECK(strstr(tiu_err.msg, "repeat") != NULL, "the error names the run with nothing to repeat");
+    CHECK(rc == TI_E_FORMAT, "a repeat run with no unit is refused");
+    CHECK(strstr(ti_err.msg, "repeat") != NULL, "the error names the run with nothing to repeat");
 
     rc = shot_rle_decode(short_frame, sizeof short_frame, frame, 16, &written);
-    CHECK(rc == TIU_E_FORMAT, "a stream that stops before the frame is full is refused");
+    CHECK(rc == TI_E_FORMAT, "a stream that stops before the frame is full is refused");
 
     rc = shot_rle_decode(short_frame, 0, frame, 16, &written);
-    CHECK(rc == TIU_E_FORMAT, "an empty stream is refused");
+    CHECK(rc == TI_E_FORMAT, "an empty stream is refused");
 
     /* Every prefix of a good stream is a truncated stream and must be refused,
        not decoded into a half picture. */
     for (cut = 0; cut < sizeof g_stream; cut++) {
         rc = shot_rle_decode(g_stream, cut, frame, sizeof g_frame, &written);
-        if (rc != TIU_E_FORMAT) break;
+        if (rc != TI_E_FORMAT) break;
     }
     CHECK(cut == sizeof g_stream, "every truncation of a good stream is refused");
 }
@@ -185,8 +185,8 @@ static void test_trailing_bytes(void) {
         memset(stream + sizeof g_stream, 0x00, extra);
         memset(frame, 0xA5, sizeof frame);
         rc = shot_rle_decode(stream, sizeof g_stream + extra, frame, sizeof frame, &written);
-        CHECK(rc == TIU_E_FORMAT, "bytes after a full frame are refused");
-        CHECK(strstr(tiu_err.msg, "trailing") != NULL,
+        CHECK(rc == TI_E_FORMAT, "bytes after a full frame are refused");
+        CHECK(strstr(ti_err.msg, "trailing") != NULL,
               "the error names the bytes behind the frame");
         CHECK(written == 0, "a stream with a tail reports nothing written");
     }
@@ -199,7 +199,7 @@ static void test_full_image(void) {
 
     memset(frame, 0, sizeof frame);
     rc = shot_rle_decode(g_stream, sizeof g_stream, frame, sizeof frame, &written);
-    CHECK(rc == TIU_OK, "a four by two frame decodes");
+    CHECK(rc == TI_OK, "a four by two frame decodes");
     CHECK(written == sizeof g_frame, "the whole frame is written");
     CHECK_BYTES(frame, g_frame, sizeof g_frame, "the decoded frame holds the encoded pixels");
 }
@@ -209,9 +209,9 @@ static void test_full_image(void) {
 static void mk_header_32(uint8_t *p, uint32_t encoded, unsigned w, unsigned h, unsigned bpp) {
     memset(p, 0, 15);
     p[0] = 0x01;
-    tiu_wr32be(p + 1, encoded);
-    tiu_wr16be(p + 9, (uint16_t)w);
-    tiu_wr16be(p + 11, (uint16_t)h);
+    ti_wr32be(p + 1, encoded);
+    ti_wr16be(p + 9, (uint16_t)w);
+    ti_wr16be(p + 11, (uint16_t)h);
     p[13] = (uint8_t)bpp;
 }
 
@@ -222,9 +222,9 @@ static void mk_header_32(uint8_t *p, uint32_t encoded, unsigned w, unsigned h, u
 static void mk_header_16(uint8_t *p, unsigned encoded, unsigned w, unsigned h, unsigned bpp) {
     memset(p, 0, 13);
     p[0] = 0x01;
-    tiu_wr16be(p + 1, (uint16_t)encoded);
-    tiu_wr16be(p + 7, (uint16_t)w);
-    tiu_wr16be(p + 9, (uint16_t)h);
+    ti_wr16be(p + 1, (uint16_t)encoded);
+    ti_wr16be(p + 7, (uint16_t)w);
+    ti_wr16be(p + 9, (uint16_t)h);
     p[11] = (uint8_t)bpp;
 }
 
@@ -236,53 +236,53 @@ static void test_header(void) {
     memset(hdr, 0, sizeof hdr);
     mk_header_32(hdr, 4096, 320, 240, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_OK, "a fifteen byte header parses, padding and all");
+    CHECK(rc == TI_OK, "a fifteen byte header parses, padding and all");
     CHECK(f.width == 320 && f.height == 240, "the header gives the screen size");
     CHECK(f.raw == 320 * 240 * 2, "the frame is width times height times two bytes");
     CHECK(f.encoded == 4096, "the header gives the encoded length");
 
     mk_header_16(hdr13, 4000, 320, 240, 16);
     rc = shot_parse_header(hdr13, sizeof hdr13, &f);
-    CHECK(rc == TIU_OK, "a thirteen byte header parses");
+    CHECK(rc == TI_OK, "a thirteen byte header parses");
     CHECK(f.width == 320 && f.height == 240 && f.encoded == 4000,
           "the thirteen byte reading finds the same screen");
 
     mk_header_32(hdr, 4096, 320, 240, 16);
     rc = shot_parse_header(hdr, 12, &f);
-    CHECK(rc == TIU_E_FORMAT, "a reply shorter than both headers is refused");
-    CHECK(strstr(tiu_err.msg, "12 bytes") != NULL, "the error gives the reply length");
+    CHECK(rc == TI_E_FORMAT, "a reply shorter than both headers is refused");
+    CHECK(strstr(ti_err.msg, "12 bytes") != NULL, "the error gives the reply length");
 
     mk_header_32(hdr, 4096, 320, 240, 4);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_E_FORMAT, "a depth other than sixteen is refused");
-    CHECK(strstr(tiu_err.msg, "bits per pixel") != NULL, "the error names the depth");
+    CHECK(rc == TI_E_FORMAT, "a depth other than sixteen is refused");
+    CHECK(strstr(ti_err.msg, "bits per pixel") != NULL, "the error names the depth");
 
     mk_header_32(hdr, 4096, 0, 240, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_E_FORMAT, "a zero width is refused");
+    CHECK(rc == TI_E_FORMAT, "a zero width is refused");
 
     mk_header_32(hdr, 4096, 5000, 240, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_E_FORMAT, "a screen with no such side is refused");
+    CHECK(rc == TI_E_FORMAT, "a screen with no such side is refused");
 
     mk_header_32(hdr, 4096, 4096, 4096, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_E_FORMAT, "a frame larger than this client holds is refused");
+    CHECK(rc == TI_E_FORMAT, "a frame larger than this client holds is refused");
 
     /* A four by two screen needs sixteen bytes, and no stream for it can be
        longer than sixteen plus a run header every four bytes. */
     mk_header_32(hdr, 2000000000u, 4, 2, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_E_FORMAT, "a length larger than the frame could need is refused");
-    CHECK(strstr(tiu_err.msg, "encoded bytes") != NULL, "the error names the length");
+    CHECK(rc == TI_E_FORMAT, "a length larger than the frame could need is refused");
+    CHECK(strstr(ti_err.msg, "encoded bytes") != NULL, "the error names the length");
 
     mk_header_32(hdr, 0, 320, 240, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_E_FORMAT, "a header that announces no image is refused");
+    CHECK(rc == TI_E_FORMAT, "a header that announces no image is refused");
 
     mk_header_32(hdr, 20, 4, 2, 16);
     rc = shot_parse_header(hdr, sizeof hdr, &f);
-    CHECK(rc == TIU_OK, "the largest stream a small frame can need is accepted");
+    CHECK(rc == TI_OK, "the largest stream a small frame can need is accepted");
 }
 
 /* Every prefix of a header reply, not a chosen few: a cut reply is a corrupt
@@ -293,7 +293,7 @@ static void test_header(void) {
 
    What is not reachable from here: the reply's first byte must be the 0x01
    capture code and every continuation packet the 0x02 contents code, but both
-   checks live in shot_capture(), which needs a session and which TIU_TESTING
+   checks live in shot_capture(), which needs a session and which TI_TESTING
    compiles out.  This reader is only ever called after those checks pass, so a
    test for the tags needs the check inside shot_parse_header(). */
 static void test_header_truncation(void) {
@@ -304,7 +304,7 @@ static void test_header_truncation(void) {
     mk_header_32(hdr, 4096, 320, 240, 16);
     bad = 15;
     for (cut = 0; cut < 15 && bad == 15; cut++) {
-        if (shot_parse_header(hdr, cut, &f) != TIU_E_FORMAT) bad = cut;
+        if (shot_parse_header(hdr, cut, &f) != TI_E_FORMAT) bad = cut;
     }
     CHECK(bad == 15, "every cut of a fifteen byte header is refused");
     if (bad != 15) printf("  first accepted cut: %zu bytes\n", bad);
@@ -312,7 +312,7 @@ static void test_header_truncation(void) {
     mk_header_16(hdr, 4000, 320, 240, 16);
     bad = 13;
     for (cut = 0; cut < 13 && bad == 13; cut++) {
-        if (shot_parse_header(hdr, cut, &f) != TIU_E_FORMAT) bad = cut;
+        if (shot_parse_header(hdr, cut, &f) != TI_E_FORMAT) bad = cut;
     }
     CHECK(bad == 13, "every cut of a thirteen byte header is refused");
     if (bad != 13) printf("  first accepted cut: %zu bytes\n", bad);
@@ -329,11 +329,11 @@ static void test_header_tag(void) {
     for (i = 0; i < sizeof bad_tags; i++) {
         mk_header_16(hdr, 4000, 320, 240, 16);
         hdr[0] = bad_tags[i];
-        CHECK(shot_parse_header(hdr, 16, &f) == TIU_E_FORMAT,
+        CHECK(shot_parse_header(hdr, 16, &f) == TI_E_FORMAT,
               "a reply without the 0x01 capture code is refused");
     }
     mk_header_16(hdr, 4000, 320, 240, 16);
-    CHECK(shot_parse_header(hdr, 16, &f) == TIU_OK, "the 0x01 capture code parses");
+    CHECK(shot_parse_header(hdr, 16, &f) == TI_OK, "the 0x01 capture code parses");
     CHECK(f.width == 320 && f.height == 240, "the capture code still parses");
 }
 
@@ -349,22 +349,22 @@ static void test_png(void) {
         0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x82, 0x00, 0x00, 0x00, 0x00
     };
     static const uint8_t sig[8] = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-    tiu_buf png;
+    ti_buf png;
     const uint8_t *idat = NULL;
     size_t idat_len = 0, off;
     int seen_ihdr = 0, seen_idat = 0, seen_iend = 0;
     int rc;
 
-    tiu_buf_init(&png);
+    ti_buf_init(&png);
     rc = shot_png_write(&png, pixels, 3, 2);
-    CHECK(rc == TIU_OK, "the PNG writer takes a small image");
+    CHECK(rc == TI_OK, "the PNG writer takes a small image");
     CHECK(png.len > 8 + 25 + 12, "the file holds a header, an image and an end");
     CHECK_BYTES(png.data, sig, sizeof sig, "the file starts with the PNG signature");
 
-    CHECK(tiu_rd32be(png.data + 8) == 13, "the IHDR chunk is thirteen bytes");
+    CHECK(ti_rd32be(png.data + 8) == 13, "the IHDR chunk is thirteen bytes");
     CHECK(memcmp(png.data + 12, "IHDR", 4) == 0, "the first chunk is IHDR");
-    CHECK(tiu_rd32be(png.data + 16) == 3, "IHDR carries the width");
-    CHECK(tiu_rd32be(png.data + 20) == 2, "IHDR carries the height");
+    CHECK(ti_rd32be(png.data + 16) == 3, "IHDR carries the width");
+    CHECK(ti_rd32be(png.data + 20) == 2, "IHDR carries the height");
     CHECK(png.data[24] == 8, "IHDR says eight bits per channel");
     CHECK(png.data[25] == 2, "IHDR says truecolour");
     CHECK(png.data[26] == 0 && png.data[27] == 0 && png.data[28] == 0,
@@ -372,7 +372,7 @@ static void test_png(void) {
 
     off = 8;
     while (off + 12 <= png.len) {
-        uint32_t len = tiu_rd32be(png.data + off);
+        uint32_t len = ti_rd32be(png.data + off);
         const uint8_t *type = png.data + off + 4;
         uint32_t want;
 
@@ -383,7 +383,7 @@ static void test_png(void) {
         want = (uint32_t)crc32(0L, Z_NULL, 0);
         want = (uint32_t)crc32(want, (const Bytef *)type, 4);
         if (len) want = (uint32_t)crc32(want, (const Bytef *)(png.data + off + 8), (uInt)len);
-        CHECK(tiu_rd32be(png.data + off + 8 + len) == want, "every chunk carries its own CRC");
+        CHECK(ti_rd32be(png.data + off + 8 + len) == want, "every chunk carries its own CRC");
 
         if (!memcmp(type, "IHDR", 4)) {
             seen_ihdr++;

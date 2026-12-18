@@ -1,5 +1,5 @@
-#ifndef TIU_DEV_NAVNET_H
-#define TIU_DEV_NAVNET_H
+#ifndef TI_DEV_NAVNET_H
+#define TI_DEV_NAVNET_H
 #include <stddef.h>
 #include <stdint.h>
 
@@ -20,25 +20,25 @@
  *   - the host answers as 0xFE; the calculator is 0x01 and 0xFF is broadcast.
  */
 
-#define TIU_NN_HDR         12
+#define TI_NN_HDR         12
 /* The public notes say 1472, and a CX II in the middle of a screenshot
  * transfer sends 1473, so the ceiling is what the device has been seen to use
  * with room to spare rather than the documented figure. */
-#define TIU_NN_MAX_PAYLOAD 4096
+#define TI_NN_MAX_PAYLOAD 4096
 
-#define TIU_NN_ADDR_ALL  0xFF
-#define TIU_NN_ADDR_HOST 0xFE
-#define TIU_NN_ADDR_CALC 0x01
+#define TI_NN_ADDR_ALL  0xFF
+#define TI_NN_ADDR_HOST 0xFE
+#define TI_NN_ADDR_CALC 0x01
 
-#define TIU_NN_SVC_ADDR     0x01
-#define TIU_NN_SVC_TIME     0x02
-#define TIU_NN_SVC_ECHO     0x03
-#define TIU_NN_SVC_STREAM   0x04
-#define TIU_NN_SVC_TRANSMIT 0x05
-#define TIU_NN_SVC_LOOPBACK 0x06
-#define TIU_NN_SVC_STATS    0x07
-#define TIU_NN_SVC_UNKNOWN  0x08
-#define TIU_NN_ACK          0x80
+#define TI_NN_SVC_ADDR     0x01
+#define TI_NN_SVC_TIME     0x02
+#define TI_NN_SVC_ECHO     0x03
+#define TI_NN_SVC_STREAM   0x04
+#define TI_NN_SVC_TRANSMIT 0x05
+#define TI_NN_SVC_LOOPBACK 0x06
+#define TI_NN_SVC_STATS    0x07
+#define TI_NN_SVC_UNKNOWN  0x08
+#define TI_NN_ACK          0x80
 
 typedef struct {
     uint8_t  misc;
@@ -50,23 +50,23 @@ typedef struct {
     uint16_t length;   /* header plus payload, host byte order once decoded */
     uint16_t seqno;
     uint16_t csum;
-} tiu_nn_hdr;
+} ti_nn_hdr;
 
 /* 16-bit ones-complement sum with end-around carry, not complemented.  An odd
    trailing byte counts as its high byte, so a lone 0x01 contributes 0x0100. */
-uint16_t tiu_nn_checksum(const void *data, size_t n);
+uint16_t ti_nn_checksum(const void *data, size_t n);
 
 /* Builds one message: fills in length and csum, leaves every other header
    field as the caller set it.  Returns the total size, or 0 when the payload
-   does not fit the cap or exceeds TIU_NN_MAX_PAYLOAD. */
-size_t tiu_nn_encode(const tiu_nn_hdr *h, const void *payload, size_t plen,
+   does not fit the cap or exceeds TI_NN_MAX_PAYLOAD. */
+size_t ti_nn_encode(const ti_nn_hdr *h, const void *payload, size_t plen,
                      void *out, size_t cap);
 
 /* Decodes the message at the front of n bytes.  On success *payload points
    inside in and *used is the message size, so a caller draining a byte queue
    can advance by it.  Rejects a short buffer, a length that does not fit, a
    length below the header, and a bad checksum. */
-int tiu_nn_decode(const void *in, size_t n, tiu_nn_hdr *h,
+int ti_nn_decode(const void *in, size_t n, ti_nn_hdr *h,
                   const uint8_t **payload, size_t *plen, size_t *used);
 
 #endif

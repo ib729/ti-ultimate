@@ -1,13 +1,13 @@
-#ifndef TIU_DEV_LINK_H
-#define TIU_DEV_LINK_H
+#ifndef TI_DEV_LINK_H
+#define TI_DEV_LINK_H
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define TIU_LINK_MAGIC 0x54FD
-#define TIU_LINK_HDR 16
-#define TIU_LINK_MAX_SMALL 254
-#define TIU_LINK_MAX_BIG 1440
+#define TI_LINK_MAGIC 0x54FD
+#define TI_LINK_HDR 16
+#define TI_LINK_MAX_SMALL 254
+#define TI_LINK_MAX_BIG 1440
 
 /* 16-byte big-endian header. Checksums are NOT CRC. */
 typedef struct {
@@ -21,16 +21,16 @@ typedef struct {
     uint8_t  ack;
     uint8_t  seq;
     uint8_t  header_checksum;
-} tiu_link_hdr;
+} ti_link_hdr;
 
-uint8_t  tiu_link_header_checksum(const uint8_t *hdr_first15);
-uint16_t tiu_link_data_checksum(const void *data, size_t n);
-size_t   tiu_link_frame_size(size_t data_len);
-size_t   tiu_link_encode(const tiu_link_hdr *h, const void *data, size_t n,
+uint8_t  ti_link_header_checksum(const uint8_t *hdr_first15);
+uint16_t ti_link_data_checksum(const void *data, size_t n);
+size_t   ti_link_frame_size(size_t data_len);
+size_t   ti_link_encode(const ti_link_hdr *h, const void *data, size_t n,
                          void *out, size_t cap);
-int      tiu_link_decode(const void *in, size_t n, tiu_link_hdr *h,
+int      ti_link_decode(const void *in, size_t n, ti_link_hdr *h,
                          const uint8_t **data, size_t *dlen);
-int      tiu_link_validate(const void *in, size_t n);
-bool     tiu_link_is_ack(const tiu_link_hdr *h);
-void     tiu_link_make_ack(const tiu_link_hdr *in, tiu_link_hdr *out);
+int      ti_link_validate(const void *in, size_t n);
+bool     ti_link_is_ack(const ti_link_hdr *h);
+void     ti_link_make_ack(const ti_link_hdr *in, ti_link_hdr *out);
 #endif
