@@ -20,6 +20,7 @@
 #include "common/path.h"
 #include "common/str.h"
 #include "common/zio.h"
+#include "tns/basic.h"
 #include "tns/container.h"
 #include "tns/decode.h"
 #include "tns/zipw.h"
@@ -38,13 +39,14 @@ enum tns_new_kind {
     TNS_NEW_AUTO = 0,
     TNS_NEW_TEXT,
     TNS_NEW_LUA,
-    TNS_NEW_PY
+    TNS_NEW_PY,
+    TNS_NEW_BASIC
 };
 
 static void usage(void) {
-    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns [--type text|lua|py] [-f]\n");
-    fprintf(stderr, "\nCreate a .tns document from plain text, Lua (.lua), or Python (.py).\n");
-    fprintf(stderr, "With no --type, the input extension decides (.lua, .py, else text).\n");
+    fprintf(stderr, "usage: ti tns new INPUT... -o FILE.tns [--type text|lua|py|basic] [-f]\n");
+    fprintf(stderr, "\nCreate a .tns document from text, Lua (.lua), Python (.py), or TI-Basic (.tib).\n");
+    fprintf(stderr, "With no --type, the input extension decides (.lua, .py, .tib, else text).\n");
 }
 
 static bool ends_with_ci(const char *s, const char *tail) {
@@ -195,8 +197,9 @@ static int parse_new_kind(const char *s, enum tns_new_kind *out) {
     if (tiu_stricmp(s, "text") == 0) *out = TNS_NEW_TEXT;
     else if (tiu_stricmp(s, "lua") == 0) *out = TNS_NEW_LUA;
     else if (tiu_stricmp(s, "py") == 0 || tiu_stricmp(s, "python") == 0) *out = TNS_NEW_PY;
+    else if (tiu_stricmp(s, "basic") == 0 || tiu_stricmp(s, "tib") == 0) *out = TNS_NEW_BASIC;
     else {
-        tiu_error_set(TIU_E_USAGE, "unknown type %s (expected text, lua, py)", s);
+        tiu_error_set(TIU_E_USAGE, "unknown type %s (expected text, lua, py, basic)", s);
         return TIU_E_USAGE;
     }
     return TIU_OK;
@@ -477,6 +480,7 @@ int tiu_cmd_tns_new(int argc, char **argv) {
     if (kind == TNS_NEW_AUTO) {
         if (ends_with_ci(inputs[0], ".lua")) kind = TNS_NEW_LUA;
         else if (ends_with_ci(inputs[0], ".py")) kind = TNS_NEW_PY;
+        else if (ends_with_ci(inputs[0], ".tib")) kind = TNS_NEW_BASIC;
         else kind = TNS_NEW_TEXT;
     }
     if (kind != TNS_NEW_PY && ninputs > 1) {
@@ -515,6 +519,12 @@ int tiu_cmd_tns_new(int argc, char **argv) {
         rc = build_text_prob(inputs[0], &prob, &lines);
     } else if (kind == TNS_NEW_LUA) {
         rc = build_lua_prob(inputs[0], &prob);
+    } else if (kind == TNS_NEW_BASIC) {
+        tiu_buf src;
+        tiu_buf_init(&src);
+        rc = tiu_buf_read_file(inputs[0], &src);
+        if (rc == TIU_OK) rc = tiu_tns_build_basic_prob(inputs[0], src.data, src.len, &prob);
+        tiu_buf_free(&src);
     } else {
         char primary[256];
         primary[0] = '\0';
@@ -555,6 +565,8 @@ int tiu_cmd_tns_new(int argc, char **argv) {
             tiu_progress("wrote %s (%zu lines, %zu bytes)", out_path, lines, out.len);
         } else if (kind == TNS_NEW_LUA) {
             tiu_progress("wrote %s (lua, %zu bytes)", out_path, out.len);
+        } else if (kind == TNS_NEW_BASIC) {
+            tiu_progress("wrote %s (basic, %zu bytes)", out_path, out.len);
         } else {
             tiu_progress("wrote %s (%zu python file(s), %zu bytes)",
                          out_path, ninputs, out.len);
